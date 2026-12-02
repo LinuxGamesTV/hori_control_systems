@@ -32,6 +32,15 @@ The shifter is fully working now, too.
 
 This kernel driver is in Beta now.
 
+## compatible Games
+
+| Game | Version | Axis Mode | FFB |
+|---|---|---|---|
+| American Truck Simulator | Native | off | Yes |
+| American Truck Simulator | Wine/Proton | on | Yes |
+| Euro Truck Simulator 2 | Native | off | Yes |
+| Euro Truck Simulator 2 | Wine/Proton | on | Yes |
+| The Bus | Wine/Proton | off | Yes |
 
 ## Known Bugs:
 
