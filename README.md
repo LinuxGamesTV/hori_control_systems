@@ -44,7 +44,7 @@ This kernel driver is in Beta now.
 | The Bus | Wine/Proton | off | Yes | full |
 | Bus Simulator 16 | Wine/Proton |  |  |  |
 | Bus Simulator 18 | Wine/Proton |  |  |  |
-| Bus Simulator 21 Next Stop | Wine/Proton |  |  |  |
+| Bus Simulator 21 Next Stop | Wine/Proton |  |  | 32 |
 | Bus Simulator 27 | Wine/Proton |  |  |  |
 | Bus Bound | Wine/Proton |  |  |  |
 | Bus Driver | Wine/Proton |  |  |  |
