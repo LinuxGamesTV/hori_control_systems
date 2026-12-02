@@ -34,13 +34,20 @@ This kernel driver is in Beta now.
 
 ## compatible Games
 
-| Game | Version | Axis Mode | FFB |
-|---|---|---|---|
-| American Truck Simulator | Native | off | Yes |
-| American Truck Simulator | Wine/Proton | on | Yes |
-| Euro Truck Simulator 2 | Native | off | Yes |
-| Euro Truck Simulator 2 | Wine/Proton | on | Yes |
-| The Bus | Wine/Proton | off | Yes |
+| Game | Version | Axis Mode | FFB | Buttons |
+|---|---|---|---|---|
+| Scania Truck Driving Simulator | Wine/Proton |  |  |  |
+| American Truck Simulator | Native | off | Yes | full |
+| American Truck Simulator | Wine/Proton | on | Yes | full |
+| Euro Truck Simulator 2 | Native | off | Yes | full |
+| Euro Truck Simulator 2 | Wine/Proton | on | Yes | full |
+| The Bus | Wine/Proton | off | Yes | full |
+| Bus Simulator 16 | Wine/Proton |  |  |  |
+| Bus Simulator 18 | Wine/Proton |  |  |  |
+| Bus Simulator 21 Next Stop | Wine/Proton |  |  |  |
+| Bus Simulator 27 | Wine/Proton |  |  |  |
+| Bus Bound | Wine/Proton |  |  |  |
+| Bus Driver | Wine/Proton |  |  |  |
 
 ## Known Bugs:
 
