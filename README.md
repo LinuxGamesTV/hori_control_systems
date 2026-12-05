@@ -25,7 +25,26 @@ To change in Wine/Proton mode open a terminal and type:  `echo on > /sys/bus/hid
 
 Install the udev rules (`sudo make udev-rules`) to change them without root, e.g. from Oversteer.
 
-Button 5 can be used as a left mouse button.  In Wine/Proton you hhave  now a Virtual Mousse.
+#### Automatic Axis Swap for Steam (Wine/Proton)
+
+To toggle `swap` automatically when launching a game through Steam, install the helper script:
+
+```shell
+sudo make install-scripts
+```
+
+Then set your game's Steam Launch Options to:
+
+```
+hori-switch %command%
+```
+
+This sets `swap` to `on` while the game runs and restores `off` when it exits (requires the udev rules above)
+
+#### Additional Features
+
+Button 5 can be used as a left mouse button. In Wine/Proton you have now a Virtual Mouse.
+
 The steering wheel behaves the same as under Windows. The left analog stick can now be used as a mouse in native and via Wine/Proton.
 
 The shifter is fully working now, too.
