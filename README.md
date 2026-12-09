@@ -46,8 +46,7 @@ This sets `swap` to `on` while the game runs and restores `off` when it exits (r
 
 * Button 5 can be used as a left mouse button. In Wine/Proton you have now a Virtual Mouse.
 * Wheel and Shifter have full mapping Support like the latest Windows driver an Hori Device Manager
-
-<img width="824" height="816" alt="Hori-tcs-keymapper" src="https://github.com/user-attachments/assets/8a75d95e-5d7b-4f15-9dc2-a44ea60f00a8" />
+<img width="851" height="770" alt="Hori-tcs-keymapper" src="https://github.com/user-attachments/assets/55fbf8e1-1aee-4a5e-8531-d49ae85af290" />
 <img width="1467" height="953" alt="Lenkrad_Tastenmapping" src="https://github.com/user-attachments/assets/f6a57f3c-fb2b-4c12-baf3-c2d75bdb6b19" />
 <img width="1379" height="845" alt="Shifer_Tasten_Mapping" src="https://github.com/user-attachments/assets/3c4f794f-5925-4828-a313-ec5061dc8697" />
   
