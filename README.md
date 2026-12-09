@@ -44,11 +44,14 @@ This sets `swap` to `on` while the game runs and restores `off` when it exits (r
 
 #### Additional Features
 
-Button 5 can be used as a left mouse button. In Wine/Proton you have now a Virtual Mouse.
-
-The steering wheel behaves the same as under Windows. The left analog stick can now be used as a mouse in native and via Wine/Proton.
-
-The shifter is fully working now, too.
+* Button 5 can be used as a left mouse button. In Wine/Proton you have now a Virtual Mouse.
+* Wheel and Shifter have full mapping Support like the latest Windows driver an Hori Device Manager
+   
+<img width="1467" height="953" alt="Lenkrad_Tastenmapping" src="https://github.com/user-attachments/assets/f6a57f3c-fb2b-4c12-baf3-c2d75bdb6b19" />
+<img width="1379" height="845" alt="Shifer_Tasten_Mapping" src="https://github.com/user-attachments/assets/3c4f794f-5925-4828-a313-ec5061dc8697" />
+  
+* The steering wheel behaves the same as under Windows. The left analog stick can now be used as a mouse in native and via Wine/Proton.
+* The shifter is fully working now, too.
 
 This kernel driver is in Beta now.
 
