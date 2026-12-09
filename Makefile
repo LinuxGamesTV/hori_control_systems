@@ -2,6 +2,7 @@
 KVERSION := `uname -r`
 KDIR := /lib/modules/${KVERSION}/build
 MODULE_LOADED := $(shell lsmod | grep hid_hori)
+BINDIR := /usr/local/bin
 
 default: clean
 	$(MAKE) -C $(KDIR) M=$$PWD
@@ -26,3 +27,6 @@ load: unload
 
 udev-rules:
 	install -m 0644 udev/99-hori-wheel.rules /etc/udev/rules.d/
+
+install-scripts:
+	install -Dm755 scripts/hori-switch.sh $(BINDIR)/hori-switch
