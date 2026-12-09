@@ -1,0 +1,476 @@
+#!/usr/bin/env python3
+import glob
+import os
+import re
+import select
+import struct
+import threading
+import tkinter as tk
+from tkinter import ttk, messagebox
+
+CONF_DIR = os.path.expanduser("~/.config/Hori")
+CONF_FILE = os.path.join(CONF_DIR, "hori-tcs-keymap.conf")
+HEADER_FILE = "/usr/include/linux/input-event-codes.h"
+
+# Linux input_event Format (64-Bit: timeval 16B + type 2B + code 2B + value 4B = 24 Bytes)
+EVENT_FORMAT = "llHHi"
+EVENT_SIZE = struct.calcsize(EVENT_FORMAT)
+EV_KEY = 0x01
+
+FALLBACK_KEYCODES = {
+    "Escape": 1, "1": 2, "2": 3, "3": 4, "4": 5, "5": 6, "6": 7, "7": 8, "8": 9, "9": 10, "0": 11,
+    "minus": 12, "equal": 13, "BackSpace": 14, "Tab": 15,
+    "q": 16, "w": 17, "e": 18, "r": 19, "t": 20, "y": 21, "u": 22, "i": 23, "o": 24, "p": 25,
+    "Return": 28, "a": 30, "s": 31, "d": 32, "f": 33, "g": 34, "h": 35, "j": 36, "k": 37, "l": 38,
+    "z": 44, "x": 45, "c": 46, "v": 47, "b": 48, "n": 49, "m": 50,
+    "comma": 51, "period": 52, "slash": 53, "space": 57, "Caps_Lock": 58,
+    "F1": 59, "F2": 60, "F3": 61, "F4": 62, "F5": 63, "F6": 64, "F7": 65, "F8": 66, "F9": 67, "F10": 68,
+    "F11": 87, "F12": 88, "Home": 102, "Up": 103, "Prior": 104, "Left": 105, "Right": 106,
+    "End": 107, "Down": 108, "Next": 109, "Insert": 110, "Delete": 111, "Pause": 119
+}
+
+TK_TO_LINUX_NAME = {
+    "Escape": "ESC", "BackSpace": "BACKSPACE", "Tab": "TAB", "Return": "ENTER", "KP_Enter": "KPENTER",
+    "space": "SPACE", "Caps_Lock": "CAPSLOCK", "Num_Lock": "NUMLOCK", "Scroll_Lock": "SCROLLLOCK",
+    "minus": "MINUS", "equal": "EQUAL", "bracketleft": "LEFTBRACE", "bracketright": "RIGHTBRACE",
+    "semicolon": "SEMICOLON", "apostrophe": "APOSTROPHE", "grave": "GRAVE", "backslash": "BACKSLASH",
+    "comma": "COMMA", "period": "DOT", "slash": "SLASH",
+    "Up": "UP", "Down": "DOWN", "Left": "LEFT", "Right": "RIGHT",
+    "Home": "HOME", "End": "END", "Prior": "PAGEUP", "Next": "PAGEDOWN",
+    "Insert": "INSERT", "Delete": "DELETE", "Pause": "PAUSE", "Print": "SYSRQ",
+    "plus": "KPPLUS", "asterisk": "KPASTERISK",
+    "adiaeresis": "APOSTROPHE", "odiaeresis": "SEMICOLON", "udiaeresis": "LEFTBRACE", "ssharp": "MINUS"
+}
+
+MOD_KEYS = {
+    "Control_L", "Control_R", "Shift_L", "Shift_R",
+    "Alt_L", "Alt_R", "Super_L", "Super_R", "ISO_Level3_Shift"
+}
+
+
+def load_linux_keycodes():
+    name_to_code = {}
+    code_to_name = {0: "Nicht belegt"}
+
+    if os.path.exists(HEADER_FILE):
+        pattern = re.compile(r"^#define\s+KEY_([A-Z0-9_]+)\s+(0x[0-9a-fA-F]+|\d+)")
+        with open(HEADER_FILE, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                m = pattern.match(line.strip())
+                if m:
+                    name = m.group(1)
+                    val = int(m.group(2), 0)
+                    if 0 < val < 256:
+                        name_to_code[name] = val
+                        if val not in code_to_name:
+                            code_to_name[val] = f"KEY_{name}"
+
+    if not name_to_code:
+        for k, v in FALLBACK_KEYCODES.items():
+            name_to_code[k.upper()] = v
+            code_to_name[v] = f"KEY_{k.upper()}"
+
+    return name_to_code, code_to_name
+
+
+def format_combo(keycode, mods, code_to_name):
+    if keycode == 0:
+        return "— (Nicht belegt)"
+    parts = []
+    if mods & 1:
+        parts.append("Strg")
+    if mods & 2:
+        parts.append("Shift")
+    if mods & 4:
+        parts.append("Alt")
+    if mods & 8:
+        parts.append("Super")
+    key_label = code_to_name.get(keycode, f"Code {keycode}")
+    parts.append(key_label)
+    return " + ".join(parts)
+
+
+def map_evdev_code_to_button(code):
+    """Wandelt Linux BTN_*-Codes in Button-Nummer 1..60 um."""
+    if 0x120 <= code <= 0x13f:
+        return (code - 0x120) + 1
+    if 0x2c0 <= code <= 0x2e7:
+        return (code - 0x2c0) + 17
+    return None
+
+
+class HoriKeymapGUI(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("HORI Truck Control System – Keymap Manager")
+        self.geometry("780x600")
+        self.minsize(680, 520)
+
+        self.name_to_code, self.code_to_name = load_linux_keycodes()
+        self.mappings = {
+            "wheel": {i: (0, 0) for i in range(1, 61)},
+            "shifter": {i: (0, 0) for i in range(1, 61)},
+        }
+
+        self.stop_event = threading.Event()
+        self.capture_open = False
+        self.auto_follow_var = tk.BooleanVar(value=True)
+
+        self.load_from_sysfs_or_conf()
+        self.build_ui()
+        self.refresh_tables()
+        self.start_evdev_listener()
+
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
+
+    def get_sysfs_paths(self):
+        paths = {}
+        for p in glob.glob("/sys/bus/hid/devices/*:0F0D:017A.*/keymap"):
+            paths["wheel"] = p
+        for p in glob.glob("/sys/bus/hid/devices/*:0F0D:0186.*/keymap"):
+            paths["shifter"] = p
+        return paths
+
+    def find_evdev_devices(self):
+        """Sucht die /dev/input/event*-Nodes der echten Joysticks (nicht der virtuellen Keyboards)."""
+        devices = {}
+        for sys_ev in glob.glob("/sys/class/input/event*"):
+            try:
+                dev_dir = os.path.join(sys_ev, "device")
+                with open(os.path.join(dev_dir, "name"), "r", encoding="utf-8") as f:
+                    name = f.read().strip()
+                with open(os.path.join(dev_dir, "id/vendor"), "r", encoding="utf-8") as f:
+                    vendor = f.read().strip().lower()
+                with open(os.path.join(dev_dir, "id/product"), "r", encoding="utf-8") as f:
+                    product = f.read().strip().lower()
+
+                if vendor != "0f0d" or "Keyboard" in name or "Mouse" in name:
+                    continue
+
+                ev_node = os.path.join("/dev/input", os.path.basename(sys_ev))
+                if not os.path.exists(ev_node):
+                    continue
+
+                if product == "017a":
+                    devices["wheel"] = ev_node
+                elif product == "0186":
+                    devices["shifter"] = ev_node
+            except OSError:
+                continue
+        return devices
+
+    def start_evdev_listener(self):
+        t = threading.Thread(target=self._evdev_worker, daemon=True)
+        t.start()
+
+    def _evdev_worker(self):
+        fds = {}
+
+        while not self.stop_event.is_set():
+            if len(fds) < 2:
+                found = self.find_evdev_devices()
+                active_targets = set(fds.values())
+                for target, path in found.items():
+                    if target not in active_targets:
+                        try:
+                            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+                            fds[fd] = target
+                        except OSError:
+                            pass
+
+            if not fds:
+                self.stop_event.wait(0.5)
+                continue
+
+            try:
+                readable, _, _ = select.select(list(fds.keys()), [], [], 0.25)
+            except OSError:
+                readable = []
+
+            for fd in readable:
+                target = fds.get(fd)
+                try:
+                    data = os.read(fd, EVENT_SIZE * 16)
+                    if not data:
+                        raise OSError("EOF")
+                    for offset in range(0, len(data) - EVENT_SIZE + 1, EVENT_SIZE):
+                        _, _, ev_type, ev_code, ev_val = struct.unpack_from(EVENT_FORMAT, data, offset)
+                        if ev_type == EV_KEY and ev_val == 1:
+                            btn = map_evdev_code_to_button(ev_code)
+                            if btn and 1 <= btn <= 60:
+                                self.after(0, self.on_hardware_button_pressed, target, btn)
+                except BlockingIOError:
+                    pass
+                except OSError:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+                    fds.pop(fd, None)
+
+        for fd in list(fds.keys()):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    def on_hardware_button_pressed(self, target, btn):
+        dev_label = "Wheel" if target == "wheel" else "Shifter"
+        self.live_var.set(f"Letzter Input: {dev_label} → Button {btn}")
+
+        if self.capture_open or not self.auto_follow_var.get():
+            return
+
+        tab_idx = 0 if target == "wheel" else 1
+        if self.notebook.index(self.notebook.select()) != tab_idx:
+            self.notebook.select(tab_idx)
+
+        tree = self.trees[target]
+        iid = str(btn)
+        if tree.exists(iid):
+            tree.selection_set(iid)
+            tree.focus(iid)
+            tree.see(iid)
+
+    def load_from_sysfs_or_conf(self):
+        if os.path.exists(CONF_FILE):
+            with open(CONF_FILE, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    parts = line.split()
+                    if len(parts) >= 3 and parts[0] in self.mappings:
+                        btn = int(parts[1])
+                        kc = int(parts[2])
+                        mods = int(parts[3]) if len(parts) >= 4 else 0
+                        if 1 <= btn <= 60:
+                            self.mappings[parts[0]][btn] = (kc, mods)
+
+        for target, path in self.get_sysfs_paths().items():
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    for line in f:
+                        m = re.match(r"^\s*(\d+):\s*(\d+)\s*\(mods:\s*0x([0-9a-fA-F]+)\)", line)
+                        if m:
+                            btn = int(m.group(1))
+                            kc = int(m.group(2))
+                            mods = int(m.group(3), 16)
+                            if 1 <= btn <= 60:
+                                self.mappings[target][btn] = (kc, mods)
+            except OSError:
+                pass
+
+    def build_ui(self):
+        top = ttk.Frame(self, padding=(10, 10, 10, 4))
+        top.pack(fill=tk.X)
+
+        self.status_var = tk.StringVar()
+        self.update_device_status()
+        ttk.Label(top, textvariable=self.status_var, font=("sans-serif", 10, "bold")).pack(side=tk.LEFT)
+
+        self.live_var = tk.StringVar(value="Letzter Input: —")
+        ttk.Label(top, textvariable=self.live_var, foreground="#0b6e4f", font=("sans-serif", 10, "bold")).pack(side=tk.RIGHT)
+
+        sub_top = ttk.Frame(self, padding=(10, 0, 10, 4))
+        sub_top.pack(fill=tk.X)
+        ttk.Checkbutton(
+            sub_top,
+            text="Live-Erkennung: Gedrückten Button auf Wheel/Shifter automatisch in Tabelle auswählen",
+            variable=self.auto_follow_var
+        ).pack(side=tk.LEFT)
+
+        self.notebook = ttk.Notebook(self)
+        self.notebook.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
+
+        self.trees = {}
+        for target, title in [("wheel", "Lenkrad / Wheel (0F0D:017A)"), ("shifter", "Schaltkonsole / Shifter (0F0D:0186)")]:
+            frame = ttk.Frame(self.notebook, padding=5)
+            self.notebook.add(frame, text=title)
+
+            cols = ("btn", "mapping", "raw")
+            tree = ttk.Treeview(frame, columns=cols, show="headings", selectmode="browse")
+            tree.heading("btn", text="Button")
+            tree.heading("mapping", text="Zugewiesene Taste / Kombination")
+            tree.heading("raw", text="Keycode / Mods")
+
+            tree.column("btn", width=90, anchor=tk.CENTER)
+            tree.column("mapping", width=440, anchor=tk.W)
+            tree.column("raw", width=160, anchor=tk.CENTER)
+
+            scrollbar = ttk.Scrollbar(frame, orient=tk.VERTICAL, command=tree.yview)
+            tree.configure(yscrollcommand=scrollbar.set)
+
+            tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+            scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+            tree.bind("<Double-1>", lambda e, t=target: self.capture_key_dialog(t))
+            tree.bind("<Return>", lambda e, t=target: self.capture_key_dialog(t))
+            self.trees[target] = tree
+
+        bottom = ttk.Frame(self, padding=10)
+        bottom.pack(fill=tk.X)
+
+        ttk.Button(bottom, text="Taste zuweisen (Doppelklick)", command=self.on_assign_click).pack(side=tk.LEFT, padx=4)
+        ttk.Button(bottom, text="Belegung löschen", command=self.on_clear_click).pack(side=tk.LEFT, padx=4)
+
+        ttk.Button(bottom, text="Speichern & Anwenden", command=self.save_and_apply).pack(side=tk.RIGHT, padx=4)
+        ttk.Button(bottom, text="Geräte neu erkennen", command=self.update_device_status).pack(side=tk.RIGHT, padx=4)
+
+    def update_device_status(self):
+        paths = self.get_sysfs_paths()
+        w = "Verbunden" if "wheel" in paths else "Nicht gefunden"
+        s = "Verbunden" if "shifter" in paths else "Nicht gefunden"
+        self.status_var.set(f"Status:  Wheel: {w}   |   Shifter: {s}")
+
+    def refresh_tables(self):
+        for target, tree in self.trees.items():
+            selected = tree.selection()
+            sel_iid = selected[0] if selected else None
+            tree.delete(*tree.get_children())
+
+            for btn in range(1, 61):
+                kc, mods = self.mappings[target][btn]
+                label = format_combo(kc, mods, self.code_to_name)
+                raw = f"{kc} (0x{mods:x})" if kc else "-"
+                tree.insert("", tk.END, iid=str(btn), values=(f"Button {btn}", label, raw))
+
+            if sel_iid and tree.exists(sel_iid):
+                tree.selection_set(sel_iid)
+                tree.see(sel_iid)
+
+    def current_target_and_btn(self):
+        idx = self.notebook.index(self.notebook.select())
+        target = "wheel" if idx == 0 else "shifter"
+        tree = self.trees[target]
+        sel = tree.selection()
+        if not sel:
+            messagebox.showinfo("Hinweis", "Bitte wähle zuerst einen Button in der Liste aus.")
+            return None, None
+        return target, int(sel[0])
+
+    def on_assign_click(self):
+        target, btn = self.current_target_and_btn()
+        if target:
+            self.capture_key_dialog(target)
+
+    def on_clear_click(self):
+        target, btn = self.current_target_and_btn()
+        if target:
+            self.mappings[target][btn] = (0, 0)
+            self.refresh_tables()
+
+    def resolve_tk_key(self, event):
+        ks = event.keysym
+        if ks in MOD_KEYS:
+            return None
+
+        mods = 0
+        if event.state & 0x0004:  # Control
+            mods |= 1
+        if event.state & 0x0001:  # Shift
+            mods |= 2
+        if event.state & 0x0008:  # Alt (Mod1)
+            mods |= 4
+        if event.state & 0x0040:  # Super / Win (Mod4)
+            mods |= 8
+
+        linux_name = TK_TO_LINUX_NAME.get(ks)
+        if not linux_name:
+            if ks.startswith("KP_") and len(ks) == 4 and ks[3].isdigit():
+                linux_name = f"KP{ks[3]}"
+            else:
+                linux_name = ks.upper()
+
+        kc = self.name_to_code.get(linux_name)
+        if not kc and event.keycode:
+            candidate = event.keycode - 8
+            if 0 < candidate < 256:
+                kc = candidate
+
+        return (kc, mods) if kc else None
+
+    def capture_key_dialog(self, target):
+        _, btn = self.current_target_and_btn()
+        if not btn:
+            return
+
+        self.capture_open = True
+        dlg = tk.Toplevel(self)
+        dlg.title(f"Taste zuweisen – {target.upper()} Button {btn}")
+        dlg.geometry("400x170")
+        dlg.transient(self)
+        dlg.grab_set()
+
+        def close_dlg():
+            self.capture_open = False
+            dlg.destroy()
+
+        dlg.protocol("WM_DELETE_WINDOW", close_dlg)
+
+        ttk.Label(
+            dlg,
+            text=f"Drücke jetzt die gewünschte Taste oder Kombination\n(z. B. Strg + S) für {target.upper()} Button {btn}...",
+            justify=tk.CENTER,
+            font=("sans-serif", 10)
+        ).pack(expand=True, pady=20)
+
+        ttk.Button(dlg, text="Abbrechen", command=close_dlg).pack(pady=10)
+
+        def on_key_press(event):
+            res = self.resolve_tk_key(event)
+            if res is None:
+                return
+            kc, mods = res
+            self.mappings[target][btn] = (kc, mods)
+            self.refresh_tables()
+            close_dlg()
+
+        dlg.bind("<KeyPress>", on_key_press)
+        dlg.focus_force()
+
+    def save_and_apply(self):
+        os.makedirs(CONF_DIR, exist_ok=True)
+        try:
+            with open(CONF_FILE, "w", encoding="utf-8") as f:
+                f.write("# HORI Truck Control System Keymap\n")
+                f.write("# Format: <wheel|shifter> <button_nr> <linux_keycode> [mods]\n")
+                for target in ("wheel", "shifter"):
+                    for btn in range(1, 61):
+                        kc, mods = self.mappings[target][btn]
+                        if kc > 0:
+                            f.write(f"{target} {btn} {kc} {mods}\n")
+        except OSError as e:
+            messagebox.showerror("Fehler beim Speichern", str(e))
+            return
+
+        paths = self.get_sysfs_paths()
+        errors = []
+        for target, sys_path in paths.items():
+            try:
+                with open(sys_path, "w", encoding="utf-8") as f:
+                    for btn in range(1, 61):
+                        kc, mods = self.mappings[target][btn]
+                        f.write(f"{btn} {kc} {mods}\n")
+                        f.flush()
+            except OSError as e:
+                errors.append(f"{target}: {e}")
+
+        self.update_device_status()
+        if errors:
+            messagebox.showwarning(
+                "Gespeichert (mit Hinweis)",
+                f"Konfiguration wurde in {CONF_FILE} gespeichert.\n\n"
+                f"Fehler beim Schreiben in sysfs (evtl. udev-Rechte prüfen):\n" + "\n".join(errors)
+            )
+        else:
+            messagebox.showinfo("Erfolg", "Belegung wurde gespeichert und sofort im Treiber aktiviert!")
+
+    def on_close(self):
+        self.stop_event.set()
+        self.destroy()
+
+
+if __name__ == "__main__":
+    app = HoriKeymapGUI()
+    app.mainloop()

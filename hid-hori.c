@@ -42,12 +42,18 @@
 
 #define HORI_TCS_WHEEL_RDESC_ORIG_SIZE		155
 #define HORI_TCS_SHIFTER_RDESC_ORIG_SIZE	83
+#define HORI_TCS_MAX_BTNS 60
 
+#define BTN_BASE7		0x12c
+#define BTN_BASE8		0x12d
+#define BTN_BASE9          0x12e
 #define ABS_CLUTCH      ABS_RZ
 #define JOY_RANGE	(BTN_DEAD - BTN_JOYSTICK + 1)
 #define HORI_MOUSE_POLL_MS   8    /* ~125 Hz für flüssige Cursor-Bewegung */
 #define HORI_STICK_DEADZONE  15   /* Deadzone (bei 0..255 mit Mitte 128) */
 #define HORI_MOUSE_SPEED     12   /* Maximale Pixel pro Tick bei Vollausschlag */
+#define HORI_MAX_MAP_BUTTONS	56	/* Wheel: 54 Buttons, Shifter: 43 Buttons */
+#define HORI_KEYMAP_MAX_KEY	255	/* Standard-Tastatur-Keycodes (KEY_ESC..KEY_COMPOSE) */
 
 /*
  * Force feedback protocol
@@ -130,6 +136,16 @@ struct hori_ff_slot {
 	bool waiting_delay;
 };
 
+#define HORI_MOD_CTRL  BIT(0)
+#define HORI_MOD_SHIFT BIT(1)
+#define HORI_MOD_ALT   BIT(2)
+#define HORI_MOD_META  BIT(3) /* Super / Windows-Taste */
+
+struct hori_key_mapping {
+	u16 keycode;
+	u8 mods;
+};
+
 struct hori_device {
 	struct hid_device *hdev;
 	struct input_dev *input;
@@ -159,6 +175,10 @@ struct hori_device {
 	u8 cfg_slot;
 	bool cfg_valid;
 	bool has_cfg;
+
+	struct input_dev *kbd_input;
+	struct hori_key_mapping keymap[HORI_TCS_MAX_BTNS + 1];
+	bool keymap_state[HORI_TCS_MAX_BTNS + 1];
 };
 
 static struct hori_device *hori_from_input(struct input_dev *dev)
@@ -293,6 +313,7 @@ static const __u8 tcs_shifter_rdesc_fixed[] = {
 	0xc0,              // End Collection                         82
 };
 
+
 static const s32 hat_to_axis[9][2] = {
 	{0, 0},
 	{0, -1},
@@ -322,7 +343,7 @@ static const __u8 *hori_report_fixup(struct hid_device *hdev, __u8 *rdesc,
 			break;
 
 		hid_info(hdev, "fixing up HORI TCS Shifter report descriptor\n");
-		*rsize = sizeof(tcs_shifter_rdesc_fixed);
+ 		*rsize = sizeof(tcs_shifter_rdesc_fixed);
 		return tcs_shifter_rdesc_fixed;
 	}
 
@@ -1120,6 +1141,92 @@ static ssize_t swap_store(struct device *dev, struct device_attribute *attr,
 
 static DEVICE_ATTR_RW(swap);
 
+static void hori_send_key_combo(struct input_dev *kbd,
+								const struct hori_key_mapping *map, bool pressed)
+{
+	if (pressed) {
+		/* 1. Modifier zuerst drücken */
+		if (map->mods & HORI_MOD_CTRL)
+			input_report_key(kbd, KEY_LEFTCTRL, 1);
+		if (map->mods & HORI_MOD_SHIFT)
+			input_report_key(kbd, KEY_LEFTSHIFT, 1);
+		if (map->mods & HORI_MOD_ALT)
+			input_report_key(kbd, KEY_LEFTALT, 1);
+		if (map->mods & HORI_MOD_META)
+			input_report_key(kbd, KEY_LEFTMETA, 1);
+
+		if (map->mods)
+			input_sync(kbd);
+
+		/* 2. Haupttaste drücken */
+		input_report_key(kbd, map->keycode, 1);
+		input_sync(kbd);
+	} else {
+		/* 1. Haupttaste zuerst loslassen */
+		input_report_key(kbd, map->keycode, 0);
+		input_sync(kbd);
+
+		/* 2. Modifier wieder loslassen */
+		if (map->mods & HORI_MOD_CTRL)
+			input_report_key(kbd, KEY_LEFTCTRL, 0);
+		if (map->mods & HORI_MOD_SHIFT)
+			input_report_key(kbd, KEY_LEFTSHIFT, 0);
+		if (map->mods & HORI_MOD_ALT)
+			input_report_key(kbd, KEY_LEFTALT, 0);
+		if (map->mods & HORI_MOD_META)
+			input_report_key(kbd, KEY_LEFTMETA, 0);
+
+		if (map->mods)
+			input_sync(kbd);
+	}
+}
+
+static ssize_t keymap_show(struct device *dev, struct device_attribute *attr,
+						   char *buf)
+{
+	struct hid_device *hdev = to_hid_device(dev);
+	struct hori_device *hd = hid_get_drvdata(hdev);
+	ssize_t count = 0;
+	int i;
+
+	for (i = 1; i <= HORI_TCS_MAX_BTNS; i++) {
+		if (hd->keymap[i].keycode)
+			count += sysfs_emit_at(buf, count, "%d: %u (mods: 0x%x)\n",
+								   i, hd->keymap[i].keycode,
+						  hd->keymap[i].mods);
+	}
+
+	return count;
+}
+
+static ssize_t keymap_store(struct device *dev, struct device_attribute *attr,
+							const char *buf, size_t count)
+{
+	struct hid_device *hdev = to_hid_device(dev);
+	struct hori_device *hd = hid_get_drvdata(hdev);
+	unsigned int btn, keycode, mods = 0;
+	int parsed;
+
+	parsed = sscanf(buf, "%u %u %u", &btn, &keycode, &mods);
+	if (parsed < 2)
+		return -EINVAL;
+
+	if (btn < 1 || btn > HORI_TCS_MAX_BTNS || keycode >= KEY_MAX || mods > 0x0f)
+		return -EINVAL;
+
+	/* Falls der Button gerade gedrückt war, alte Kombination sauber loslassen */
+	if (hd->keymap_state[btn] && hd->keymap[btn].keycode) {
+		hori_send_key_combo(hd->kbd_input, &hd->keymap[btn], false);
+		hd->keymap_state[btn] = false;
+	}
+
+	hd->keymap[btn].keycode = keycode;
+	hd->keymap[btn].mods = (keycode == 0) ? 0 : mods;
+
+	return count;
+}
+static DEVICE_ATTR_RW(keymap);
+
 static struct attribute *hori_cfg_attrs[] = {
 	&hori_attr_range.attr.attr,
 	&hori_attr_wheel_deadzone.attr.attr,
@@ -1131,6 +1238,7 @@ static struct attribute *hori_cfg_attrs[] = {
 	&hori_attr_ffb_vibration.attr.attr,
 	&hori_attr_stick_level.attr.attr,
 	&dev_attr_swap.attr,
+
 	NULL,
 };
 
@@ -1252,12 +1360,73 @@ static int hori_setup_mouse_input(struct hid_device *hdev, struct hori_device *h
 	return 0;
 }
 
+static int hori_init_kbd_input(struct hid_device *hdev, struct hori_device *hd)
+{
+	struct input_dev *kbd;
+	int i, ret;
+
+	kbd = devm_input_allocate_device(&hdev->dev);
+	if (!kbd)
+		return -ENOMEM;
+	if (hdev->product == USB_DEVICE_ID_HORI_TRUCK_SHIFTER)
+		kbd->name = "HORI Truck Control System Shifter Keyboard";
+	else if (hdev->product == USB_DEVICE_ID_HORI_TRUCK_WHEEL)
+		kbd->name = "HORI Truck Control System Wheel Keyboard";
+	kbd->phys = hdev->phys;
+	kbd->uniq = hdev->uniq;
+	kbd->id.bustype = hdev->bus;
+	kbd->id.vendor  = hdev->vendor;
+	kbd->id.product = hdev->product;
+	kbd->id.version = hdev->version;
+	kbd->dev.parent = &hdev->dev;
+
+	__set_bit(EV_KEY, kbd->evbit);
+	__set_bit(EV_REP, kbd->evbit); /* Auto-Repeat beim Gedrückthalten */
+
+	/* Alle regulären Tastatur-Codes freischalten (bis BTN_MISC) */
+	for (i = KEY_ESC; i < BTN_MISC; i++)
+		__set_bit(i, kbd->keybit);
+
+	ret = input_register_device(kbd);
+	if (ret)
+		return ret;
+
+	hd->kbd_input = kbd;
+
+	return device_create_file(&hdev->dev, &dev_attr_keymap);
+}
+
+static void hori_process_keymap(struct hori_device *hd, const u8 *data,
+								int len, int bit_offset, int max_btns)
+{
+	int btn;
+
+	if (!hd->kbd_input)
+		return;
+
+	for (btn = 1; btn <= max_btns; btn++) {
+		const struct hori_key_mapping *map = &hd->keymap[btn];
+		int bit_idx = bit_offset + (btn - 1);
+		int byte_idx = 1 + (bit_idx / 8);
+		bool pressed;
+
+		if (!map->keycode || byte_idx >= len)
+			continue;
+
+		pressed = !!(data[byte_idx] & BIT(bit_idx % 8));
+		if (pressed != hd->keymap_state[btn]) {
+			hori_send_key_combo(hd->kbd_input, map, pressed);
+			hd->keymap_state[btn] = pressed;
+		}
+	}
+}
+
 static void parse_tcs_axis_report(struct input_dev *input_dev, u8 *data)
 {	
 	u8 hat = data[1] & 0x0f;
 	/*
-	* Wheel is in Linux on Z, mini sticks on Y/X and Rx/Ry, clutch on Rz, 
-	* gas  on GAS  annd  breaks onn BREAK axes.
+	* Wheel is inn Linux on WHEEL, mini sticks on Y/X and Rx/Ry, clutch on Rz, 
+	* Throttle  on THROTTLE  annd  breaks onn BREAK axes.
 	*  for Linux we use the WHEEL axis, because the ff works on it, too 
 	* and ETS2/ATS has in the Linux native Version the Mouse courser on X axis.
 	*/
@@ -1331,7 +1500,6 @@ static int hori_raw_event(struct hid_device *hdev,
 	} else {
 	    parse_tcs_axis_report(hd->input, data);
 	}
-	
 	if (hd->mouse_input) {
 	    bool btn_top2 = test_bit(BTN_TOP2, hd->input->key);
 
@@ -1343,7 +1511,14 @@ static int hori_raw_event(struct hid_device *hdev,
 		input_sync(hd->mouse_input);
 		hd->prev_btn_top2 = btn_top2;
 	    }
-	}	
+	}
+	if (hdev->product == USB_DEVICE_ID_HORI_TRUCK_WHEEL && USB_DEVICE_ID_HORI_TRUCK_SHIFTER)
+		if (hd->kbd_input) {
+			/* 60 Buttons ab Bit 4 (oberes Nibble von Byte 1 bis Byte 8) */
+			hori_process_keymap(hd, data, len, 4,
+								min_t(int, 60, ARRAY_SIZE(hd->keymap) - 1));
+		}
+
 	input_sync(hd->input);
 
 	return 0;
@@ -1414,6 +1589,22 @@ static int hori_input_mapping(struct hid_device *dev, struct hid_input *input,
 	return 0;
 }
 
+static int hori_event(struct hid_device *hdev, struct hid_field *field,
+					  struct hid_usage *usage, __s32 value)
+{
+	struct hori_device *hd = hid_get_drvdata(hdev);
+
+	if ((usage->type == EV_KEY) &&
+		(usage->hid & HID_USAGE_PAGE) == HID_UP_BUTTON) {
+		unsigned int btn = usage->hid & HID_USAGE;
+
+	if (btn >= 1 && btn <= HORI_MAX_MAP_BUTTONS && hd->keymap[btn].keycode)
+		return 1; /* Original-Gamepad-Event schlucken */
+		}
+
+		return 0;
+}
+
 static int hori_probe(struct hid_device *hdev, const struct hid_device_id *id)
 {
 	struct hori_device *hd;
@@ -1439,25 +1630,37 @@ static int hori_probe(struct hid_device *hdev, const struct hid_device_id *id)
 	if (ret)
 		return ret;
 
-	ret = hid_hw_start(hdev, HID_CONNECT_DEFAULT);
+	if (hdev->product == USB_DEVICE_ID_HORI_TRUCK_WHEEL ||
+		hdev->product == USB_DEVICE_ID_HORI_TRUCK_SHIFTER) {
+		ret = hori_init_kbd_input(hdev, hd);
+	if (ret)
+		hid_warn(hdev, "Failed to init kbd input: %d\n", ret);
+		}
+
+	unsigned int connect_mask = HID_CONNECT_DEFAULT;
+
+	if (hdev->product == USB_DEVICE_ID_HORI_TRUCK_SHIFTER)
+		connect_mask &= ~HID_CONNECT_HIDRAW;
+
+	ret = hid_hw_start(hdev, connect_mask);
 	if (ret)
 		return ret;
+
 
 	/* settings are read lazily, so nothing is sent to the wheel here */
 	if (hdev->product == USB_DEVICE_ID_HORI_TRUCK_WHEEL) {
 		hd->cfg_out = devm_kzalloc(&hdev->dev, HORI_CFG_LEN, GFP_KERNEL);
 		hd->cfg_in = devm_kzalloc(&hdev->dev, HORI_CFG_LEN, GFP_KERNEL);
 		if (hd->cfg_out && hd->cfg_in &&
-		    !sysfs_create_group(&hdev->dev.kobj, &hori_cfg_group)) {
+			!sysfs_create_group(&hdev->dev.kobj, &hori_cfg_group)) {
 			hd->has_cfg = true;
-		} else {
-			hid_warn(hdev, "wheel settings attributes not available\n");
-		}
-		
-		ret = hori_setup_mouse_input(hdev, hd);
-		if (ret) {
+			} else {
+				hid_warn(hdev, "wheel settings attributes not available\n");
+			}
+
+			ret = hori_setup_mouse_input(hdev, hd);
+		if (ret)
 			hid_err(hdev, "Failed to setup virtual mouse input: %d\n", ret);
-		}
 	}
 
 	return 0;
@@ -1487,6 +1690,10 @@ static void hori_remove(struct hid_device *hdev)
 	if (hdev->product == USB_DEVICE_ID_HORI_TRUCK_WHEEL)
 		hori_ff_shutdown(hd);
 
+	if (hd->kbd_input)
+		device_remove_file(&hdev->dev, &dev_attr_keymap);
+
+
 	hid_hw_stop(hdev);
 }
 
@@ -1506,8 +1713,10 @@ static struct hid_driver hori_driver = {
 	.input_mapping = hori_input_mapping,
 	.input_configured = hori_input_configured,
 	.raw_event = hori_raw_event,
+	.event = hori_event,
 };
 module_hid_driver(hori_driver);
+
 
 MODULE_AUTHOR("Peter Stein <linuxgamestv@gmail.com>");
 MODULE_DESCRIPTION("HID driver for HORI Control Systems Wheels");
