@@ -12,6 +12,12 @@ CONF_DIR = os.path.expanduser("~/.config/Hori")
 CONF_FILE = os.path.join(CONF_DIR, "hori-tcs-keymap.conf")
 HEADER_FILE = "/usr/include/linux/input-event-codes.h"
 
+# Maximale Button-Anzahl pro Gerät
+MAX_BUTTONS = {
+    "wheel": 54,
+    "shifter": 43,
+}
+
 # Linux input_event Format (64-Bit: timeval 16B + type 2B + code 2B + value 4B = 24 Bytes)
 EVENT_FORMAT = "llHHi"
 EVENT_SIZE = struct.calcsize(EVENT_FORMAT)
@@ -91,9 +97,11 @@ def format_combo(keycode, mods, code_to_name):
 
 
 def map_evdev_code_to_button(code):
-    """Wandelt Linux BTN_*-Codes in Button-Nummer 1..60 um."""
+    """Wandelt Linux BTN_*-Codes in Button-Nummer 1..54 um."""
+    # Standard-Joystick/Gamepad Buttons (BTN_JOYSTICK 0x120..0x12f, BTN_GAMEPAD 0x130..0x13f)
     if 0x120 <= code <= 0x13f:
         return (code - 0x120) + 1
+    # Erweiterte Trigger-Happy Buttons (BTN_TRIGGER_HAPPY1 0x2c0..0x2e7 -> Buttons 17..56)
     if 0x2c0 <= code <= 0x2e7:
         return (code - 0x2c0) + 17
     return None
@@ -108,8 +116,8 @@ class HoriKeymapGUI(tk.Tk):
 
         self.name_to_code, self.code_to_name = load_linux_keycodes()
         self.mappings = {
-            "wheel": {i: (0, 0) for i in range(1, 61)},
-            "shifter": {i: (0, 0) for i in range(1, 61)},
+            target: {i: (0, 0) for i in range(1, max_btn + 1)}
+            for target, max_btn in MAX_BUTTONS.items()
         }
 
         self.stop_event = threading.Event()
@@ -164,7 +172,7 @@ class HoriKeymapGUI(tk.Tk):
         t.start()
 
     def _evdev_worker(self):
-        fds = {}
+        fds = {}  # fd -> target ("wheel" | "shifter")
 
         while not self.stop_event.is_set():
             if len(fds) < 2:
@@ -189,6 +197,7 @@ class HoriKeymapGUI(tk.Tk):
 
             for fd in readable:
                 target = fds.get(fd)
+                max_btn = MAX_BUTTONS.get(target, 54)
                 try:
                     data = os.read(fd, EVENT_SIZE * 16)
                     if not data:
@@ -197,7 +206,7 @@ class HoriKeymapGUI(tk.Tk):
                         _, _, ev_type, ev_code, ev_val = struct.unpack_from(EVENT_FORMAT, data, offset)
                         if ev_type == EV_KEY and ev_val == 1:
                             btn = map_evdev_code_to_button(ev_code)
-                            if btn and 1 <= btn <= 60:
+                            if btn and 1 <= btn <= max_btn:
                                 self.after(0, self.on_hardware_button_pressed, target, btn)
                 except BlockingIOError:
                     pass
@@ -241,13 +250,16 @@ class HoriKeymapGUI(tk.Tk):
                         continue
                     parts = line.split()
                     if len(parts) >= 3 and parts[0] in self.mappings:
+                        target = parts[0]
+                        max_btn = MAX_BUTTONS[target]
                         btn = int(parts[1])
                         kc = int(parts[2])
                         mods = int(parts[3]) if len(parts) >= 4 else 0
-                        if 1 <= btn <= 60:
-                            self.mappings[parts[0]][btn] = (kc, mods)
+                        if 1 <= btn <= max_btn:
+                            self.mappings[target][btn] = (kc, mods)
 
         for target, path in self.get_sysfs_paths().items():
+            max_btn = MAX_BUTTONS[target]
             try:
                 with open(path, "r", encoding="utf-8") as f:
                     for line in f:
@@ -256,7 +268,7 @@ class HoriKeymapGUI(tk.Tk):
                             btn = int(m.group(1))
                             kc = int(m.group(2))
                             mods = int(m.group(3), 16)
-                            if 1 <= btn <= 60:
+                            if 1 <= btn <= max_btn:
                                 self.mappings[target][btn] = (kc, mods)
             except OSError:
                 pass
@@ -284,7 +296,11 @@ class HoriKeymapGUI(tk.Tk):
         self.notebook.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
 
         self.trees = {}
-        for target, title in [("wheel", "Lenkrad / Wheel (0F0D:017A)"), ("shifter", "Schaltkonsole / Shifter (0F0D:0186)")]:
+        tabs = [
+            ("wheel", f"Lenkrad / Wheel (0F0D:017A – {MAX_BUTTONS['wheel']} Buttons)"),
+            ("shifter", f"Schaltkonsole / Shifter (0F0D:0186 – {MAX_BUTTONS['shifter']} Buttons)")
+        ]
+        for target, title in tabs:
             frame = ttk.Frame(self.notebook, padding=5)
             self.notebook.add(frame, text=title)
 
@@ -305,7 +321,6 @@ class HoriKeymapGUI(tk.Tk):
             scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
 
             tree.bind("<Double-1>", lambda e, t=target: self.capture_key_dialog(t))
-            tree.bind("<Return>", lambda e, t=target: self.capture_key_dialog(t))
             self.trees[target] = tree
 
         bottom = ttk.Frame(self, padding=10)
@@ -325,11 +340,12 @@ class HoriKeymapGUI(tk.Tk):
 
     def refresh_tables(self):
         for target, tree in self.trees.items():
+            max_btn = MAX_BUTTONS[target]
             selected = tree.selection()
             sel_iid = selected[0] if selected else None
             tree.delete(*tree.get_children())
 
-            for btn in range(1, 61):
+            for btn in range(1, max_btn + 1):
                 kc, mods = self.mappings[target][btn]
                 label = format_combo(kc, mods, self.code_to_name)
                 raw = f"{kc} (0x{mods:x})" if kc else "-"
@@ -436,7 +452,8 @@ class HoriKeymapGUI(tk.Tk):
                 f.write("# HORI Truck Control System Keymap\n")
                 f.write("# Format: <wheel|shifter> <button_nr> <linux_keycode> [mods]\n")
                 for target in ("wheel", "shifter"):
-                    for btn in range(1, 61):
+                    max_btn = MAX_BUTTONS[target]
+                    for btn in range(1, max_btn + 1):
                         kc, mods = self.mappings[target][btn]
                         if kc > 0:
                             f.write(f"{target} {btn} {kc} {mods}\n")
@@ -447,9 +464,10 @@ class HoriKeymapGUI(tk.Tk):
         paths = self.get_sysfs_paths()
         errors = []
         for target, sys_path in paths.items():
+            max_btn = MAX_BUTTONS[target]
             try:
                 with open(sys_path, "w", encoding="utf-8") as f:
-                    for btn in range(1, 61):
+                    for btn in range(1, max_btn + 1):
                         kc, mods = self.mappings[target][btn]
                         f.write(f"{btn} {kc} {mods}\n")
                         f.flush()
