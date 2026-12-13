@@ -3,7 +3,14 @@
 All three pedals work now: Gas, brake and clutch.
 Force Feedback works now: the wheel's own effect engine is used, so all Linux force feedback effects are supported (constant, ramp, sine/square/triangle/sawtooth, spring, damper, inertia, friction), plus gain and autocenter. The protocol notes are in `hid-hori.c`. Games using SDL might need the environment variable `SDL_JOYSTICK_WHEEL_DEVICES=0x0f0d/0x017a` to recognize the wheel. If forces feel mirrored in a game, load the module with `invert_ff=1`.
 
-The wheel settings from the HORI Device Manager can be changed from Linux. They appear as files in the wheel's sysfs directory and are saved on the wheel, like Device Manager does:
+The wheel settings and the Keymapping from the HORI Device Manager (Windows) can be changed from Linux with the new [_Hori Control Systems Manager_](https://github.com/LinuxGamesTV/hori_control_systems_manager) The App manages Hori steering wheels on Linux using the features provided by the loaded module. 
+
+
+<p align="center">
+  <img src="https://github.com/LinuxGamesTV/hori_control_systems_manager/blob/master/data/hori_control_system_manager-readme.png">
+</p>
+
+You can use the terminal, too: they appear as files in the wheel's sysfs directory and are saved on the wheel, like Device Manager does:
 
 | File | Values | Device Manager setting |
 |---|---|---|
@@ -46,7 +53,7 @@ This sets `swap` to `on` while the game runs and restores `off` when it exits (r
 
 * Button 5 can be used as a left mouse button. In Wine/Proton you have now a Virtual Mouse.
 * Wheel and Shifter have full mapping Support like the latest Windows driver an Hori Device Manager
-<img width="851" height="770" alt="Hori-tcs-keymapper" src="https://github.com/user-attachments/assets/55fbf8e1-1aee-4a5e-8531-d49ae85af290" />
+<img width="1467" height="953" alt="hori_control_system_manager-keymapping" src="https://github.com/LinuxGamesTV/hori_control_systems_manager/blob/master/data/hori_control_system_manager-keymapping-readme.png" />
 <img width="1467" height="953" alt="Lenkrad_Tastenmapping" src="https://github.com/user-attachments/assets/f6a57f3c-fb2b-4c12-baf3-c2d75bdb6b19" />
 <img width="1379" height="845" alt="Shifer_Tasten_Mapping" src="https://github.com/user-attachments/assets/3c4f794f-5925-4828-a313-ec5061dc8697" />
   
