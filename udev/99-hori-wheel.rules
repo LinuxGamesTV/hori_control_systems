@@ -13,6 +13,7 @@
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0f0d", ATTRS{idProduct}=="0186", MODE="0666", ENV{ID_INPUT_JOYSTICK}="1", ENV{ID_CLASS}="joystick", TAG+="uaccess"
 SUBSYSTEM=="input", ATTRS{idVendor}=="0f0d", ATTRS{idProduct}=="0186", MODE="0666", ENV{ID_INPUT_JOYSTICK}="1", ENV{ID_CLASS}="joystick", TAG+="uaccess"    
 SUBSYSTEM=="event", ATTRS{idVendor}=="0f0d", ATTRS{idProduct}=="0186", MODE="0666", ENV{ID_INPUT_JOYSTICK}="1", ENV{ID_CLASS}="joystick", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0f0d", ATTRS{idProduct}=="0186", MODE="0666", ENV{ID_INPUT_JOYSTICK}="1", ENV{ID_CLASS}="joystick", TAG+="uaccess"
 SUBSYSTEM=="js", ATTRS{idVendor}=="0f0d", ATTRS{idProduct}=="0186", MODE="0666", ENV{ID_INPUT_JOYSTICK}="1", ENV{ID_CLASS}="joystick", TAG+="uaccess"
 
 SUBSYSTEM=="hid", DRIVER=="hid-hori-control-systems", ATTRS{idVendor}=="0f0d", ATTRS{idProduct}=="0186", RUN+="/bin/sh -c 'cd /sys%p && chmod 666 keymap'", RUN+="/usr/local/bin/hori-tcs-keymap apply"
@@ -21,6 +22,7 @@ SUBSYSTEM=="hid", DRIVER=="hid-hori-control-systems", ATTRS{idVendor}=="0f0d", A
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0f0d", ATTRS{idProduct}=="017a", MODE="0666", ENV{ID_INPUT_JOYSTICK}="1", ENV{ID_CLASS}="joystick", TAG+="uaccess"
 SUBSYSTEM=="input", ATTRS{idVendor}=="0f0d", ATTRS{idProduct}=="017a", MODE="0666", ENV{ID_INPUT_JOYSTICK}="1", ENV{ID_CLASS}="joystick", TAG+="uaccess"    
 SUBSYSTEM=="event", ATTRS{idVendor}=="0f0d", ATTRS{idProduct}=="017a", MODE="0666", ENV{ID_INPUT_JOYSTICK}="1", ENV{ID_CLASS}="joystick", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0f0d", ATTRS{idProduct}=="017a", MODE="0666", ENV{ID_INPUT_JOYSTICK}="1", ENV{ID_CLASS}="joystick", TAG+="uaccess"
 SUBSYSTEM=="js", ATTRS{idVendor}=="0f0d", ATTRS{idProduct}=="017a", MODE="0666", ENV{ID_INPUT_JOYSTICK}="1", ENV{ID_CLASS}="joystick", TAG+="uaccess"
 
 # Let users change the wheel settings (range, sensitivities, FFB strength...)
