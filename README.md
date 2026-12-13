@@ -3,7 +3,14 @@
 All three pedals work now: Gas, brake and clutch.
 Force Feedback works now: the wheel's own effect engine is used, so all Linux force feedback effects are supported (constant, ramp, sine/square/triangle/sawtooth, spring, damper, inertia, friction), plus gain and autocenter. The protocol notes are in `hid-hori.c`. Games using SDL might need the environment variable `SDL_JOYSTICK_WHEEL_DEVICES=0x0f0d/0x017a` to recognize the wheel. If forces feel mirrored in a game, load the module with `invert_ff=1`.
 
-The wheel settings from the HORI Device Manager can be changed from Linux. They appear as files in the wheel's sysfs directory and are saved on the wheel, like Device Manager does:
+The wheel settings and the Keymapping from the HORI Device Manager (Windows) can be changed from Linux with the new [_Hori Control Systems Manager_](https://github.com/LinuxGamesTV/hori_control_systems_manager) The App manages Hori steering wheels on Linux using the features provided by the loaded module. 
+
+
+<p align="center">
+  <img src="https://github.com/LinuxGamesTV/hori_control_systems_manager/blob/master/data/hori_control_system_manager-readme.png">
+</p>
+
+You can use the terminal, too: they appear as files in the wheel's sysfs directory and are saved on the wheel, like Device Manager does:
 
 | File | Values | Device Manager setting |
 |---|---|---|
