@@ -982,9 +982,7 @@ struct hori_attr {
 static int hori_setting_get(u8 blk[][3], enum hori_setting s)
 {
 	switch (s) {
-	case HORI_SET_RANGE:
-		/* 0 = "Game Setting", which behaves as the full 1800 degrees */
-		return blk[HORI_BLK_WHEEL][0] ? blk[HORI_BLK_WHEEL][0] * 10 : 1800;
+	case HORI_SET_RANGE:	return blk[HORI_BLK_WHEEL][0] * 10;
 	case HORI_SET_WHEEL_DEADZONE:	 return blk[HORI_BLK_WHEEL][1] - 3;
 	case HORI_SET_WHEEL_SENSITIVITY: return blk[HORI_BLK_WHEEL][2] - 3;
 	case HORI_SET_THROTTLE_SENSITIVITY: return blk[HORI_BLK_PEDAL][0] - 3;
