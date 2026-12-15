@@ -23,6 +23,7 @@ You can use the terminal, too: they appear as files in the wheel's sysfs directo
 | `stick_level` | 0-3 | Analog Stick and D-pad |
 | `swap` |auto, on, off | Switch Axis from Linux native to Wine/Proton  config |
 | `keymap` |btn, key, mod | keymap config |
+| `virtual_mouse` | 1 0 | on off |
 
 ```shell
 W=$(ls -d /sys/bus/hid/drivers/hid-hori-control-systems/0003:0F0D:017A.*)
