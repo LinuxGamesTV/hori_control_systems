@@ -42,7 +42,10 @@
 
 #define HORI_TCS_WHEEL_RDESC_ORIG_SIZE		155
 #define HORI_TCS_SHIFTER_RDESC_ORIG_SIZE	83
-#define HORI_TCS_MAX_BTNS 60
+
+#define HORI_TCS_WHEEL_MAX_BTNS   54
+#define HORI_TCS_SHIFTER_MAX_BTNS 43
+#define HORI_TCS_MAX_BTNS         HORI_TCS_WHEEL_MAX_BTNS
 
 #define BTN_BASE7		0x12c
 #define BTN_BASE8		0x12d
@@ -52,7 +55,6 @@
 #define HORI_MOUSE_POLL_MS   8    /* ~125 Hz für flüssige Cursor-Bewegung */
 #define HORI_STICK_DEADZONE  15   /* Deadzone (bei 0..255 mit Mitte 128) */
 #define HORI_MOUSE_SPEED     12   /* Maximale Pixel pro Tick bei Vollausschlag */
-#define HORI_MAX_MAP_BUTTONS	56	/* Wheel: 54 Buttons, Shifter: 43 Buttons */
 #define HORI_KEYMAP_MAX_KEY	255	/* Standard-Tastatur-Keycodes (KEY_ESC..KEY_COMPOSE) */
 
 /*
@@ -136,6 +138,14 @@ struct hori_ff_slot {
 	bool waiting_delay;
 };
 
+static int hori_get_max_btns(struct hid_device *hdev)
+{
+	if (hdev->product == USB_DEVICE_ID_HORI_TRUCK_SHIFTER)
+		return HORI_TCS_SHIFTER_MAX_BTNS;
+
+	return HORI_TCS_WHEEL_MAX_BTNS;
+}
+
 #define HORI_MOD_CTRL  BIT(0)
 #define HORI_MOD_SHIFT BIT(1)
 #define HORI_MOD_ALT   BIT(2)
@@ -151,6 +161,7 @@ struct hori_device {
 	struct input_dev *input;
 	struct input_dev *mouse_input;
 	struct timer_list mouse_timer;
+	bool mouse_enabled;
 	int stick_x;
 	int stick_y;
 	bool prev_btn_top2;
@@ -1139,6 +1150,43 @@ static ssize_t swap_store(struct device *dev, struct device_attribute *attr,
 
 static DEVICE_ATTR_RW(swap);
 
+static ssize_t virtual_mouse_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	struct hori_device *hd = hid_get_drvdata(to_hid_device(dev));
+
+	return sysfs_emit(buf, "%d\n", hd->mouse_enabled ? 1 : 0);
+}
+
+static ssize_t virtual_mouse_store(struct device *dev,
+				   struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	struct hori_device *hd = hid_get_drvdata(to_hid_device(dev));
+	bool val;
+	int ret;
+
+	ret = kstrtobool(buf, &val);
+	if (ret)
+		return ret;
+
+	hd->mouse_enabled = val;
+
+	if (!val && hd->mouse_input) {
+		hd->stick_x = 0;
+		hd->stick_y = 0;
+		if (hd->prev_btn_top2) {
+			input_report_key(hd->mouse_input, BTN_LEFT, 0);
+			input_sync(hd->mouse_input);
+			hd->prev_btn_top2 = false;
+		}
+	}
+
+	return count;
+}
+
+static DEVICE_ATTR_RW(virtual_mouse);
+
 static void hori_send_key_combo(struct input_dev *kbd,
 								const struct hori_key_mapping *map, bool pressed)
 {
@@ -1186,8 +1234,9 @@ static ssize_t keymap_show(struct device *dev, struct device_attribute *attr,
 	struct hori_device *hd = hid_get_drvdata(hdev);
 	ssize_t count = 0;
 	int i;
+	int max_btns = hori_get_max_btns(hdev);
 
-	for (i = 1; i <= HORI_TCS_MAX_BTNS; i++) {
+	for (i = 1; i <= max_btns; i++) {
 		if (hd->keymap[i].keycode)
 			count += sysfs_emit_at(buf, count, "%d: %u (mods: 0x%x)\n",
 								   i, hd->keymap[i].keycode,
@@ -1203,14 +1252,16 @@ static ssize_t keymap_store(struct device *dev, struct device_attribute *attr,
 	struct hid_device *hdev = to_hid_device(dev);
 	struct hori_device *hd = hid_get_drvdata(hdev);
 	unsigned int btn, keycode, mods = 0;
+	int max_btns = hori_get_max_btns(hdev);
 	int parsed;
 
 	parsed = sscanf(buf, "%u %u %u", &btn, &keycode, &mods);
 	if (parsed < 2)
 		return -EINVAL;
 
-	if (btn < 1 || btn > HORI_TCS_MAX_BTNS || keycode >= KEY_MAX || mods > 0x0f)
+	if (btn < 1 || btn > max_btns || keycode >= KEY_MAX || mods > 0x0f)
 		return -EINVAL;
+
 
 	/* Falls der Button gerade gedrückt war, alte Kombination sauber loslassen */
 	if (hd->keymap_state[btn] && hd->keymap[btn].keycode) {
@@ -1236,7 +1287,7 @@ static struct attribute *hori_cfg_attrs[] = {
 	&hori_attr_ffb_vibration.attr.attr,
 	&hori_attr_stick_level.attr.attr,
 	&dev_attr_swap.attr,
-
+	&dev_attr_virtual_mouse.attr,
 	NULL,
 };
 
@@ -1302,6 +1353,10 @@ static void hori_mouse_timer_cb(struct timer_list *t)
 	    /* Alte API vor Linux 6.1 */
 	    struct hori_device *hd = from_timer(hd, t, mouse_timer);
 	#endif
+	if (!hd->mouse_input || !hd->mouse_enabled)
+	    goto rearm;
+
+	rearm:mod_timer(&hd->mouse_timer, jiffies + msecs_to_jiffies(HORI_MOUSE_POLL_MS));
 
 	int dx, dy;
     
@@ -1348,7 +1403,8 @@ static int hori_setup_mouse_input(struct hid_device *hdev, struct hori_device *h
 	ret = input_register_device(mdev);
 	if (ret)
 	    return ret;
-
+    
+	hd->mouse_enabled = false;
 	hd->mouse_input = mdev;
 
 	/* Polling-Timer initialisieren und starten */
@@ -1434,7 +1490,7 @@ static void parse_tcs_axis_report(struct input_dev *input_dev, u8 *data)
 	input_report_abs(input_dev, ABS_RX, get_unaligned_le16(&data[15]));
 	input_report_abs(input_dev, ABS_RY, get_unaligned_le16(&data[17]));
 	input_report_abs(input_dev, ABS_CLUTCH, get_unaligned_le16(&data[19]));
-	input_report_abs(input_dev, ABS_THROTTLE, get_unaligned_le16(&data[21]));
+	input_report_abs(input_dev, ABS_GAS, get_unaligned_le16(&data[21]));
 	input_report_abs(input_dev, ABS_BRAKE, get_unaligned_le16(&data[23]));
 	/*
 	 * The hat is the low nibble of byte 1: 0..7 = up, up-right, ...,
@@ -1467,7 +1523,7 @@ static void parse_tcs_wine_axis_report(struct input_dev *input_dev, u8 *data)
 	input_report_abs(input_dev, ABS_RX, get_unaligned_le16(&data[15]));
 	input_report_abs(input_dev, ABS_RY, get_unaligned_le16(&data[17]));
 	input_report_abs(input_dev, ABS_CLUTCH, get_unaligned_le16(&data[19]));
-	input_report_abs(input_dev, ABS_THROTTLE, get_unaligned_le16(&data[21]));
+	input_report_abs(input_dev, ABS_GAS, get_unaligned_le16(&data[21]));
 	input_report_abs(input_dev, ABS_BRAKE, get_unaligned_le16(&data[23]));
 	/*
 	 * The hat is the low nibble of byte 1: 0..7 = up, up-right, ...,
@@ -1498,7 +1554,7 @@ static int hori_raw_event(struct hid_device *hdev,
 	} else {
 	    parse_tcs_axis_report(hd->input, data);
 	}
-	if (hd->mouse_input) {
+	if (hd->mouse_input && hd->mouse_enabled) {
 	    bool btn_top2 = test_bit(BTN_TOP2, hd->input->key);
 
 	    hd->stick_x = ((int)get_unaligned_le16(&data[13]) - 32768) >> 8;
@@ -1542,7 +1598,7 @@ static int hori_input_configured(struct hid_device *hdev,
 	set_bit(ABS_RX, input_dev->absbit);
 	set_bit(ABS_RY, input_dev->absbit);
 	set_bit(ABS_CLUTCH, input_dev->absbit);
-	set_bit(ABS_THROTTLE, input_dev->absbit);
+	set_bit(ABS_GAS, input_dev->absbit);
 	set_bit(ABS_BRAKE, input_dev->absbit);
 	set_bit(ABS_HAT0X, input_dev->absbit);
 	set_bit(ABS_HAT0Y, input_dev->absbit);
@@ -1554,7 +1610,7 @@ static int hori_input_configured(struct hid_device *hdev,
 	input_set_abs_params(input_dev, ABS_RX, 0, 65535, 0, 0);
 	input_set_abs_params(input_dev, ABS_RY, 0, 65535, 0, 0);
 	input_set_abs_params(input_dev, ABS_CLUTCH, 0, 65535, 0, 0);
-	input_set_abs_params(input_dev, ABS_THROTTLE, 0, 65535, 0, 0);
+	input_set_abs_params(input_dev, ABS_GAS, 0, 65535, 0, 0);
 	input_set_abs_params(input_dev, ABS_BRAKE, 0, 65535, 0, 0);
 	input_set_abs_params(input_dev, ABS_HAT0X, -1, 1, 0, 0);
 	input_set_abs_params(input_dev, ABS_HAT0Y, -1, 1, 0, 0);
@@ -1596,8 +1652,8 @@ static int hori_event(struct hid_device *hdev, struct hid_field *field,
 		(usage->hid & HID_USAGE_PAGE) == HID_UP_BUTTON) {
 		unsigned int btn = usage->hid & HID_USAGE;
 
-	if (btn >= 1 && btn <= HORI_MAX_MAP_BUTTONS && hd->keymap[btn].keycode)
-		return 1; /* Original-Gamepad-Event schlucken */
+	if (btn >= 1 && btn <= hori_get_max_btns(hdev) && hd->keymap[btn].keycode)
+		return 1;
 		}
 
 		return 0;
