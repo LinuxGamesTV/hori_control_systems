@@ -1180,21 +1180,10 @@ static int hori_scale_axis(int val)
 
 static void hori_mouse_timer_cb(struct timer_list *t)
 {
-	#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 16, 0)
-	/* Neue API ab Linux 6.16 */
 	struct hori_device *hd = timer_container_of(hd, t, mouse_timer);
-	#else
-	/* Alte API vor Linux 6.1 */
-	struct hori_device *hd = from_timer(hd, t, mouse_timer);
-	#endif
-	if (!hd->mouse_input || !hd->mouse_enabled)
-		goto rearm;
-
-	rearm:mod_timer(&hd->mouse_timer, jiffies + msecs_to_jiffies(HORI_MOUSE_POLL_MS));
-
 	int dx, dy;
 
-	if (!hd->mouse_input)
+	if (!hd->mouse_input || !hd->mouse_enabled)
 		return;
 
 	dx = hori_scale_axis(hd->stick_x);
@@ -1224,8 +1213,6 @@ static void hori_destroy_mouse_input(struct hori_device *hd)
 	hd->mouse_input = NULL;
 }
 
-/* 2. In hori_setup_mouse_input: input_allocate_device statt devm_input_allocate_device nutzen,
- *     damit input_unregister_device() sauber funktioniert! */
 static int hori_setup_mouse_input(struct hid_device *hdev, struct hori_device *hd)
 {
 	struct input_dev *mdev;
@@ -1578,7 +1565,7 @@ static int hori_raw_event(struct hid_device *hdev,
 {
 	struct hori_device *hd = hid_get_drvdata(hdev);
 
-	if (hdev->product != USB_DEVICE_ID_HORI_TRUCK_WHEEL || hdev->product != USB_DEVICE_ID_HORI_TRUCK_SHIFTER)
+	if (hdev->product == USB_DEVICE_ID_HORI_TRUCK_WHEEL && hdev->product == USB_DEVICE_ID_HORI_TRUCK_SHIFTER)
 		return 0;
 
 	/* Report 1 carries the wheel state, the 0x20 reports are FFB acks */
@@ -1602,7 +1589,7 @@ static int hori_raw_event(struct hid_device *hdev,
 		hd->prev_btn_top2 = btn_top2;
 	    }
 	}
-	if (hdev->product == USB_DEVICE_ID_HORI_TRUCK_WHEEL || hdev->product == USB_DEVICE_ID_HORI_TRUCK_SHIFTER)
+	if (hdev->product == USB_DEVICE_ID_HORI_TRUCK_WHEEL && hdev->product == USB_DEVICE_ID_HORI_TRUCK_SHIFTER)
 		if (hd->kbd_input) {
 			/* 60 Buttons ab Bit 4 (oberes Nibble von Byte 1 bis Byte 8) */
 			hori_process_keymap(hd, data, len, 4,
@@ -1617,6 +1604,7 @@ static int hori_raw_event(struct hid_device *hdev,
 static int hori_input_configured(struct hid_device *hdev,
 				 struct hid_input *input)
 {
+
 	if (hdev->product != USB_DEVICE_ID_HORI_TRUCK_WHEEL)
 		return 0;
 
@@ -1625,6 +1613,9 @@ static int hori_input_configured(struct hid_device *hdev,
 	struct input_dev *input_dev = input->input;
 
 	hd->input = input_dev;
+
+	if (!test_bit(BTN_JOYSTICK, input_dev->keybit))
+		return 0;
 
 	set_bit(EV_ABS, input_dev->evbit);
 
