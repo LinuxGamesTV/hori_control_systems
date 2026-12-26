@@ -979,6 +979,7 @@ enum hori_setting {
 	HORI_SET_THROTTLE_SENSITIVITY,
 	HORI_SET_BRAKE_SENSITIVITY,
 	HORI_SET_CLUTCH_SENSITIVITY,
+	HORI_SET_FFB_AUTOCENTER,
 	HORI_SET_FFB_STRENGTH,
 	HORI_SET_FFB_VIBRATION,
 	HORI_SET_STICK_LEVEL,
@@ -1001,6 +1002,7 @@ static int hori_setting_get(u8 blk[][3], enum hori_setting s)
 	case HORI_SET_CLUTCH_SENSITIVITY: return blk[HORI_BLK_PEDAL][2] - 3;
 	case HORI_SET_FFB_STRENGTH:	 return blk[HORI_BLK_FFB][0] + 1;
 	case HORI_SET_FFB_VIBRATION:	 return blk[HORI_BLK_FFB][1] - 2;
+	case HORI_SET_FFB_AUTOCENTER:	 return blk[HORI_BLK_FFB][3] + 1;
 	case HORI_SET_STICK_LEVEL:	 return blk[HORI_BLK_STICK][0] & 0x03;
 	}
 	return 0;
@@ -1029,6 +1031,11 @@ static int hori_setting_put(u8 blk[][3], enum hori_setting s, int v)
 			blk[HORI_BLK_WHEEL][2] = v + 3;
 		else
 			blk[HORI_BLK_PEDAL][s - HORI_SET_THROTTLE_SENSITIVITY] = v + 3;
+		return 0;
+	case HORI_SET_FFB_AUTOCENTER:
+		if (v < 1 || v > 10)
+			return -EINVAL;
+		blk[HORI_BLK_FFB][3] = v - 1;
 		return 0;
 	case HORI_SET_FFB_STRENGTH:
 		if (v < 1 || v > 10)
@@ -1103,6 +1110,7 @@ HORI_ATTR(wheel_sensitivity, HORI_SET_WHEEL_SENSITIVITY);
 HORI_ATTR(throttle_sensitivity, HORI_SET_THROTTLE_SENSITIVITY);
 HORI_ATTR(brake_sensitivity, HORI_SET_BRAKE_SENSITIVITY);
 HORI_ATTR(clutch_sensitivity, HORI_SET_CLUTCH_SENSITIVITY);
+HORI_ATTR(ffb_autocenter, HORI_SET_FFB_AUTOCENTER);
 HORI_ATTR(ffb_strength, HORI_SET_FFB_STRENGTH);
 HORI_ATTR(ffb_vibration, HORI_SET_FFB_VIBRATION);
 HORI_ATTR(stick_level, HORI_SET_STICK_LEVEL);
@@ -1158,11 +1166,114 @@ static ssize_t virtual_mouse_show(struct device *dev,
 	return sysfs_emit(buf, "%d\n", hd->mouse_enabled ? 1 : 0);
 }
 
-static ssize_t virtual_mouse_store(struct device *dev,
-				   struct device_attribute *attr,
-				   const char *buf, size_t count)
+static int hori_scale_axis(int val)
 {
-	struct hori_device *hd = hid_get_drvdata(to_hid_device(dev));
+	int abs_val = abs(val);
+	int sign = (val < 0) ? -1 : 1;
+
+	if (abs_val <= HORI_STICK_DEADZONE)
+		return 0;
+
+	return sign * (((abs_val - HORI_STICK_DEADZONE) * HORI_MOUSE_SPEED) /
+	(128 - HORI_STICK_DEADZONE));
+}
+
+static void hori_mouse_timer_cb(struct timer_list *t)
+{
+	#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 16, 0)
+	/* Neue API ab Linux 6.16 */
+	struct hori_device *hd = timer_container_of(hd, t, mouse_timer);
+	#else
+	/* Alte API vor Linux 6.1 */
+	struct hori_device *hd = from_timer(hd, t, mouse_timer);
+	#endif
+	if (!hd->mouse_input || !hd->mouse_enabled)
+		goto rearm;
+
+	rearm:mod_timer(&hd->mouse_timer, jiffies + msecs_to_jiffies(HORI_MOUSE_POLL_MS));
+
+	int dx, dy;
+
+	if (!hd->mouse_input)
+		return;
+
+	dx = hori_scale_axis(hd->stick_x);
+	dy = hori_scale_axis(hd->stick_y);
+
+	if (dx != 0 || dy != 0) {
+		input_report_rel(hd->mouse_input, REL_X, dx);
+		input_report_rel(hd->mouse_input, REL_Y, dy);
+		input_sync(hd->mouse_input);
+	}
+
+	mod_timer(&hd->mouse_timer, jiffies + msecs_to_jiffies(HORI_MOUSE_POLL_MS));
+}
+
+/* 1. Helper zum sauberen Deregistrieren der Virtual Mouse */
+static void hori_destroy_mouse_input(struct hori_device *hd)
+{
+	if (!hd->mouse_input)
+		return;
+
+	#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0)
+	timer_delete_sync(&hd->mouse_timer);
+	#else
+	del_timer_sync(&hd->mouse_timer);
+	#endif
+	input_unregister_device(hd->mouse_input);
+	hd->mouse_input = NULL;
+}
+
+/* 2. In hori_setup_mouse_input: input_allocate_device statt devm_input_allocate_device nutzen,
+ *     damit input_unregister_device() sauber funktioniert! */
+static int hori_setup_mouse_input(struct hid_device *hdev, struct hori_device *hd)
+{
+	struct input_dev *mdev;
+	int ret;
+
+	if (hd->mouse_input)
+		return 0;
+
+	mdev = input_allocate_device();
+	if (!mdev)
+		return -ENOMEM;
+
+	mdev->name = "HORI Truck Control System Virtual Mouse";
+	mdev->phys = hdev->phys;
+	mdev->uniq = hdev->uniq;
+	mdev->id.bustype = hdev->bus;
+	mdev->id.vendor  = hdev->vendor;
+	mdev->id.product = hdev->product;
+	mdev->id.version = hdev->version;
+	mdev->dev.parent = &hdev->dev;
+
+	input_set_capability(mdev, EV_KEY, BTN_LEFT);
+	input_set_capability(mdev, EV_KEY, BTN_RIGHT);
+	input_set_capability(mdev, EV_REL, REL_X);
+	input_set_capability(mdev, EV_REL, REL_Y);
+
+	__set_bit(INPUT_PROP_POINTER, mdev->propbit);
+
+	ret = input_register_device(mdev);
+	if (ret) {
+		input_free_device(mdev);
+		return ret;
+	}
+
+	hd->mouse_input = mdev;
+	timer_setup(&hd->mouse_timer, hori_mouse_timer_cb, 0);
+	mod_timer(&hd->mouse_timer, jiffies + msecs_to_jiffies(HORI_MOUSE_POLL_MS));
+
+	return 0;
+}
+
+/* 3. virtual_mouse_store: Device dynamisch anlegen oder komplett entfernen */
+static ssize_t virtual_mouse_store(struct device *dev,
+								   struct device_attribute *attr,
+								   const char *buf, size_t count)
+{
+	struct hid_device *hdev = to_hid_device(dev);
+	struct hori_device *hd = hid_get_drvdata(hdev);
 	bool val;
 	int ret;
 
@@ -1170,16 +1281,22 @@ static ssize_t virtual_mouse_store(struct device *dev,
 	if (ret)
 		return ret;
 
+	if (val == hd->mouse_enabled)
+		return count;
+
 	hd->mouse_enabled = val;
 
-	if (!val && hd->mouse_input) {
+	if (val) {
+		ret = hori_setup_mouse_input(hdev, hd);
+		if (ret) {
+			hd->mouse_enabled = false;
+			return ret;
+		}
+	} else {
 		hd->stick_x = 0;
 		hd->stick_y = 0;
-		if (hd->prev_btn_top2) {
-			input_report_key(hd->mouse_input, BTN_LEFT, 0);
-			input_sync(hd->mouse_input);
-			hd->prev_btn_top2 = false;
-		}
+		hd->prev_btn_top2 = false;
+		hori_destroy_mouse_input(hd);
 	}
 
 	return count;
@@ -1283,6 +1400,7 @@ static struct attribute *hori_cfg_attrs[] = {
 	&hori_attr_throttle_sensitivity.attr.attr,
 	&hori_attr_brake_sensitivity.attr.attr,
 	&hori_attr_clutch_sensitivity.attr.attr,
+	&hori_attr_ffb_autocenter.attr.attr,
 	&hori_attr_ffb_strength.attr.attr,
 	&hori_attr_ffb_vibration.attr.attr,
 	&hori_attr_stick_level.attr.attr,
@@ -1328,88 +1446,6 @@ static int hori_input_open(struct input_dev *dev)
 
 	if (hd->orig_open)
 		return hd->orig_open(dev);
-
-	return 0;
-}
-
-static int hori_scale_axis(int val)
-{
-	int abs_val = abs(val);
-	int sign = (val < 0) ? -1 : 1;
-
-	if (abs_val <= HORI_STICK_DEADZONE)
-	    return 0;
-
-	return sign * (((abs_val - HORI_STICK_DEADZONE) * HORI_MOUSE_SPEED) /
-		    (128 - HORI_STICK_DEADZONE));
-}
-
-static void hori_mouse_timer_cb(struct timer_list *t)
-{
-	#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 16, 0)
-	    /* Neue API ab Linux 6.16 */
-	    struct hori_device *hd = timer_container_of(hd, t, mouse_timer);
-	#else
-	    /* Alte API vor Linux 6.1 */
-	    struct hori_device *hd = from_timer(hd, t, mouse_timer);
-	#endif
-	if (!hd->mouse_input || !hd->mouse_enabled)
-	    goto rearm;
-
-	rearm:mod_timer(&hd->mouse_timer, jiffies + msecs_to_jiffies(HORI_MOUSE_POLL_MS));
-
-	int dx, dy;
-    
-	if (!hd->mouse_input)
-	    return;
-
-	dx = hori_scale_axis(hd->stick_x);
-	dy = hori_scale_axis(hd->stick_y);
-
-	if (dx != 0 || dy != 0) {
-	    input_report_rel(hd->mouse_input, REL_X, dx);
-	    input_report_rel(hd->mouse_input, REL_Y, dy);
-	    input_sync(hd->mouse_input);
-	} 
-
-	mod_timer(&hd->mouse_timer, jiffies + msecs_to_jiffies(HORI_MOUSE_POLL_MS));
-}
-
-static int hori_setup_mouse_input(struct hid_device *hdev, struct hori_device *hd)
-{
-	struct input_dev *mdev;
-	int ret;
-
-	mdev = devm_input_allocate_device(&hdev->dev);
-	if (!mdev)
-	    return -ENOMEM;
-
-	mdev->name = "HORI Truck Control System Virtual Mouse";
-	mdev->phys = hdev->phys;
-	mdev->uniq = hdev->uniq;
-	mdev->id.bustype = hdev->bus;
-	mdev->id.vendor  = hdev->vendor;
-	mdev->id.product = hdev->product;
-	mdev->id.version = hdev->version;
-	mdev->dev.parent = &hdev->dev;
-
-	input_set_capability(mdev, EV_KEY, BTN_LEFT);
-	input_set_capability(mdev, EV_KEY, BTN_RIGHT);
-	input_set_capability(mdev, EV_REL, REL_X);
-	input_set_capability(mdev, EV_REL, REL_Y);
-
-	__set_bit(INPUT_PROP_POINTER, mdev->propbit);
-    
-	ret = input_register_device(mdev);
-	if (ret)
-	    return ret;
-    
-	hd->mouse_enabled = false;
-	hd->mouse_input = mdev;
-
-	/* Polling-Timer initialisieren und starten */
-	timer_setup(&hd->mouse_timer, hori_mouse_timer_cb, 0);
-	mod_timer(&hd->mouse_timer, jiffies + msecs_to_jiffies(HORI_MOUSE_POLL_MS));
 
 	return 0;
 }
@@ -1542,7 +1578,7 @@ static int hori_raw_event(struct hid_device *hdev,
 {
 	struct hori_device *hd = hid_get_drvdata(hdev);
 
-	if (hdev->product != USB_DEVICE_ID_HORI_TRUCK_WHEEL)
+	if (hdev->product != USB_DEVICE_ID_HORI_TRUCK_WHEEL || hdev->product != USB_DEVICE_ID_HORI_TRUCK_SHIFTER)
 		return 0;
 
 	/* Report 1 carries the wheel state, the 0x20 reports are FFB acks */
@@ -1566,7 +1602,7 @@ static int hori_raw_event(struct hid_device *hdev,
 		hd->prev_btn_top2 = btn_top2;
 	    }
 	}
-	if (hdev->product == USB_DEVICE_ID_HORI_TRUCK_WHEEL && USB_DEVICE_ID_HORI_TRUCK_SHIFTER)
+	if (hdev->product == USB_DEVICE_ID_HORI_TRUCK_WHEEL || hdev->product == USB_DEVICE_ID_HORI_TRUCK_SHIFTER)
 		if (hd->kbd_input) {
 			/* 60 Buttons ab Bit 4 (oberes Nibble von Byte 1 bis Byte 8) */
 			hori_process_keymap(hd, data, len, 4,
@@ -1711,10 +1747,10 @@ static int hori_probe(struct hid_device *hdev, const struct hid_device_id *id)
 			} else {
 				hid_warn(hdev, "wheel settings attributes not available\n");
 			}
-
+/*
 			ret = hori_setup_mouse_input(hdev, hd);
 		if (ret)
-			hid_err(hdev, "Failed to setup virtual mouse input: %d\n", ret);
+			hid_err(hdev, "Failed to setup virtual mouse input: %d\n", ret);*/
 	}
 
 	return 0;
@@ -1732,6 +1768,8 @@ static void hori_remove(struct hid_device *hdev)
 		/* Alte API vor Linux 6.15 */
 		del_timer_sync(&hd->mouse_timer);
 	    #endif
+
+		hori_destroy_mouse_input(hd);
 	}
 	
 	if (hd->has_cfg) {
