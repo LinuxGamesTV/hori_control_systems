@@ -65,21 +65,21 @@ This kernel driver is in Beta now.
 
 ## compatible Games
 
-| Game | Version | Axis Mode | FFB | Buttons |
-|---|---|---|---|---|
-| Scania Truck Driving Simulator | Wine/Proton |  |  |  |
-| American Truck Simulator | Native | off | Yes | full, Wheel and Shifter |
-| American Truck Simulator | Wine/Proton | on | Yes | full, Wheel and Shifter |
-| Euro Truck Simulator 2 | Native | off | Yes | full, Wheel and Shifter |
-| Euro Truck Simulator 2 | Wine/Proton | on | Yes | full, Wheel and Shifter |
-| The Bus | Wine/Proton | off | Yes | full, Wheel and Shifter |
-| Bus Simulator 16 | Wine/Proton |  |  |  |
-| Bus Simulator 18 | Wine/Proton |  |  |  |
-| Bus Simulator 21 Next Stop | Wine/Proton | auto | Yes | 32, Wheel only |
-| Bus Simulator 27 | Wine/Proton |  |  |  |
-| Bus Bound | Wine/Proton |  |  |  |
-| Bus Driver | Wine/Proton |  |  |  |
-| Trucks & Trailers | Wine/Proton | on | ? | Wheel or Shifter only, no Buttons |
+| Game | Version | Axis Mode | FFB | Buttons | ControlLer | Special features |
+|---|---|---|---|---|---|
+| Scania Truck Driving Simulator | Wine/Proton | on | Yes | full | Wheel and Shifter | Inverted axes |
+| American Truck Simulator | Native | off | Yes | full | Wheel and Shifter |  |
+| American Truck Simulator | Wine/Proton | on | Yes | full | Wheel and Shifter |  |
+| Euro Truck Simulator 2 | Native | off | Yes | full | Wheel and Shifter |  |
+| Euro Truck Simulator 2 | Wine/Proton | on | Yes | full | Wheel and Shifter   ||
+| The Bus | Wine/Proton | off | Yes | full | Wheel and Shifter |  |
+| Bus Simulator 16 | Wine/Proton |  |  |  |  |  |
+| Bus Simulator 18 | Wine/Proton |  |  |  |  |  |
+| Bus Simulator 21 Next Stop | Wine/Proton | auto | Yes | 32 | Wheel only |  |
+| Bus Simulator 27 | Wine/Proton |  |  |  |   |  |
+| Bus Bound | Wine/Proton |  |  |  |  |
+| Bus Driver | Wine/Proton |  |  |  |  |
+| Trucks & Trailers | Wine/Proton | on | ? | No | Wheel or Shifter only | Inverted axes |
 
 
 ## Known Bugs:
