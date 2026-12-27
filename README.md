@@ -33,7 +33,7 @@ echo 900 | sudo tee $W/range
 ```
 To change in Wine/Proton mode open a terminal and type:  `echo on > /sys/bus/hid/drivers/hid-hori-control-systems/*0F0D:017A*/swap`, to switch in native mode: `echo off > /sys/bus/hid/drivers/hid-hori-control-systems/*0F0D:017A*/swap` and automatic mode: `echo auto > /sys/bus/hid/drivers/hid-hori-control-systems/*0F0D:017A*/swap`.  
 
-To invert Throttle type:  `echo "throttle 1" > /sys/bus/hid/drivers/hid-hori-control-systems/*0F0D:017A*/invert_axes`, for Clutch type:  `echo "clutch 1" > /sys/bus/hid/drivers/hid-hori-control-systems/*0F0D:017A*/invert_axes` and for Brake type:  `echo "brake 1" > /sys/bus/hid/drivers/hid-hori-control-systems/*0F0D:017A*/invert_axes`.  
+To invert Throttle type:  `echo "throttle 1" > /sys/bus/hid/drivers/hid-hori-control-systems/*0F0D:017A*/invert_axes`, for Clutch type:  `echo "rz 1" > /sys/bus/hid/drivers/hid-hori-control-systems/*0F0D:017A*/invert_axes` and for Brake type:  `echo "brake 1" > /sys/bus/hid/drivers/hid-hori-control-systems/*0F0D:017A*/invert_axes`.  
 
 Install the udev rules (`sudo make udev-rules`) to change them without root, e.g. from Oversteer.
 
