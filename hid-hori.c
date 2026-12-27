@@ -2,6 +2,8 @@
 /*
  *  HID driver for some Hori "special" devices
  *
+ *  Full Forcefeedback, Virtual Keycoard and Virtual Mouse
+ *
  *  Copyright (c) 2024/2025 Peter Stein <linuxgamestv@gmail.com>
  */
 
@@ -190,6 +192,7 @@ struct hori_device {
 	struct input_dev *kbd_input;
 	struct hori_key_mapping keymap[HORI_TCS_MAX_BTNS + 1];
 	bool keymap_state[HORI_TCS_MAX_BTNS + 1];
+	u16 invert_axes; /* Bit 0..7: X, Y, Z, RX, RY, RZ(Clutch), THROTTLE, BRAKE */
 };
 
 static struct hori_device *hori_from_input(struct input_dev *dev)
@@ -1380,6 +1383,93 @@ static ssize_t keymap_store(struct device *dev, struct device_attribute *attr,
 }
 static DEVICE_ATTR_RW(keymap);
 
+enum hori_axis_bit {
+	HORI_INV_X = 0,
+	HORI_INV_Y,
+	HORI_INV_Z,
+	HORI_INV_RX,
+	HORI_INV_RY,
+	HORI_INV_RZ,       /* ABS_CLUTCH */
+	HORI_INV_THROTTLE,
+	HORI_INV_BRAKE,
+};
+
+static inline void hori_report_abs_inv(struct hori_device *hd,
+									   unsigned int code, enum hori_axis_bit bit,
+									   u16 val)
+{
+	if (hd->invert_axes & BIT(bit))
+		val = 65535 - val;
+
+	input_report_abs(hd->input, code, val);
+}
+
+static const struct {
+	const char *name;
+	u8 bit;
+} hori_axis_names[] = {
+	{ "x",        HORI_INV_X },
+	{ "y",        HORI_INV_Y },
+	{ "z",        HORI_INV_Z },
+	{ "rx",       HORI_INV_RX },
+	{ "ry",       HORI_INV_RY },
+	{ "rz",       HORI_INV_RZ },
+	{ "clutch",   HORI_INV_RZ },
+	{ "throttle", HORI_INV_THROTTLE },
+	{ "brake",    HORI_INV_BRAKE },
+};
+
+static ssize_t invert_axes_show(struct device *dev,
+								struct device_attribute *attr, char *buf)
+{
+	struct hori_device *hd = hid_get_drvdata(to_hid_device(dev));
+
+	return sysfs_emit(buf, "0x%02x (x:%d y:%d z:%d rx:%d ry:%d rz:%d throttle:%d brake:%d)\n",
+					  hd->invert_axes,
+				   !!(hd->invert_axes & BIT(HORI_INV_X)),
+					  !!(hd->invert_axes & BIT(HORI_INV_Y)),
+					  !!(hd->invert_axes & BIT(HORI_INV_Z)),
+					  !!(hd->invert_axes & BIT(HORI_INV_RX)),
+					  !!(hd->invert_axes & BIT(HORI_INV_RY)),
+					  !!(hd->invert_axes & BIT(HORI_INV_RZ)),
+					  !!(hd->invert_axes & BIT(HORI_INV_THROTTLE)),
+					  !!(hd->invert_axes & BIT(HORI_INV_BRAKE)));
+}
+
+static ssize_t invert_axes_store(struct device *dev,
+								 struct device_attribute *attr,
+								 const char *buf, size_t count)
+{
+	struct hori_device *hd = hid_get_drvdata(to_hid_device(dev));
+	char name[16];
+	unsigned int val;
+	int i;
+
+	/* Variante 1: "<achse> <0|1>" z. B. "throttle 1" oder "brake 0" */
+	if (sscanf(buf, "%15s %u", name, &val) == 2 && val <= 1) {
+		for (i = 0; i < ARRAY_SIZE(hori_axis_names); i++) {
+			if (sysfs_streq(name, hori_axis_names[i].name)) {
+				if (val)
+					hd->invert_axes |= BIT(hori_axis_names[i].bit);
+				else
+					hd->invert_axes &= ~BIT(hori_axis_names[i].bit);
+				return count;
+			}
+		}
+		return -EINVAL;
+	}
+
+	/* Variante 2: Direkte Bitmaske als Dezimal- oder Hex-Zahl (z. B. "0x60" oder "0") */
+	if (!kstrtouint(buf, 0, &val) && val <= 0xff) {
+		hd->invert_axes = val;
+		return count;
+	}
+
+	return -EINVAL;
+}
+
+static DEVICE_ATTR_RW(invert_axes);
+
 static struct attribute *hori_cfg_attrs[] = {
 	&hori_attr_range.attr.attr,
 	&hori_attr_wheel_deadzone.attr.attr,
@@ -1393,6 +1483,7 @@ static struct attribute *hori_cfg_attrs[] = {
 	&hori_attr_stick_level.attr.attr,
 	&dev_attr_swap.attr,
 	&dev_attr_virtual_mouse.attr,
+	&dev_attr_invert_axes.attr,
 	NULL,
 };
 
@@ -1498,7 +1589,8 @@ static void hori_process_keymap(struct hori_device *hd, const u8 *data,
 	}
 }
 
-static void parse_tcs_axis_report(struct input_dev *input_dev, u8 *data)
+
+static void parse_tcs_axis_report(struct hori_device *hd, u8 *data)
 {	
 	u8 hat = data[1] & 0x0f;
 	/*
@@ -1507,27 +1599,27 @@ static void parse_tcs_axis_report(struct input_dev *input_dev, u8 *data)
 	*  for Linux we use the WHEEL axis, because the ff works on it, too 
 	* and ETS2/ATS has in the Linux native Version the Mouse courser on X axis.
 	*/
-	input_report_abs(input_dev, ABS_X, get_unaligned_le16(&data[13]));
-	input_report_abs(input_dev, ABS_Y, get_unaligned_le16(&data[11]));
-	input_report_abs(input_dev, ABS_Z, get_unaligned_le16(&data[9]));
-	input_report_abs(input_dev, ABS_RX, get_unaligned_le16(&data[15]));
-	input_report_abs(input_dev, ABS_RY, get_unaligned_le16(&data[17]));
-	input_report_abs(input_dev, ABS_CLUTCH, get_unaligned_le16(&data[19]));
-	input_report_abs(input_dev, ABS_THROTTLE, get_unaligned_le16(&data[21]));
-	input_report_abs(input_dev, ABS_BRAKE, get_unaligned_le16(&data[23]));
+	hori_report_abs_inv(hd, ABS_X,        HORI_INV_X,        get_unaligned_le16(&data[13]));
+	hori_report_abs_inv(hd, ABS_Y,        HORI_INV_Y,        get_unaligned_le16(&data[11]));
+	hori_report_abs_inv(hd, ABS_Z,        HORI_INV_Z,        get_unaligned_le16(&data[9]));
+	hori_report_abs_inv(hd, ABS_RX,       HORI_INV_RX,       get_unaligned_le16(&data[15]));
+	hori_report_abs_inv(hd, ABS_RY,       HORI_INV_RY,       get_unaligned_le16(&data[17]));
+	hori_report_abs_inv(hd, ABS_CLUTCH,   HORI_INV_RZ,       get_unaligned_le16(&data[19]));
+	hori_report_abs_inv(hd, ABS_THROTTLE, HORI_INV_THROTTLE, get_unaligned_le16(&data[21]));
+	hori_report_abs_inv(hd, ABS_BRAKE,    HORI_INV_BRAKE,    get_unaligned_le16(&data[23]));
 	/*
 	 * The hat is the low nibble of byte 1: 0..7 = up, up-right, ...,
 	 * up-left; anything else (null state) = centred. hat_to_axis row 0
 	 * is centred, so direction n is row n + 1.
 	 */
 	hat = hat < 8 ? hat + 1 : 0;
-	input_report_abs(input_dev, ABS_HAT0X, hat_to_axis[hat][0]);
-	input_report_abs(input_dev, ABS_HAT0Y, hat_to_axis[hat][1]);
+	input_report_abs(hd->input, ABS_HAT0X, hat_to_axis[hat][0]);
+	input_report_abs(hd->input, ABS_HAT0Y, hat_to_axis[hat][1]);
 
-	input_report_abs(input_dev, ABS_MISC, get_unaligned_le16(&data[28]));
+	input_report_abs(hd->input, ABS_MISC, get_unaligned_le16(&data[28]));
 }
 
-static void parse_tcs_wine_axis_report(struct input_dev *input_dev, u8 *data)
+static void parse_tcs_wine_axis_report(struct hori_device *hd, u8 *data)
 {
 	u8 hat = data[1] & 0x0f;
 	/*
@@ -1540,24 +1632,24 @@ static void parse_tcs_wine_axis_report(struct input_dev *input_dev, u8 *data)
 	 * as a held stick and auto-scrolls menus), and the wheel lands on X
 	 * where games expect it for force feedback.
 	 */
-	input_report_abs(input_dev, ABS_X, get_unaligned_le16(&data[9]));
-	input_report_abs(input_dev, ABS_Y, get_unaligned_le16(&data[11]));
-	input_report_abs(input_dev, ABS_Z, get_unaligned_le16(&data[13]));
-	input_report_abs(input_dev, ABS_RX, get_unaligned_le16(&data[15]));
-	input_report_abs(input_dev, ABS_RY, get_unaligned_le16(&data[17]));
-	input_report_abs(input_dev, ABS_CLUTCH, get_unaligned_le16(&data[19]));
-	input_report_abs(input_dev, ABS_THROTTLE, get_unaligned_le16(&data[21]));
-	input_report_abs(input_dev, ABS_BRAKE, get_unaligned_le16(&data[23]));
+	hori_report_abs_inv(hd, ABS_X,        HORI_INV_X,        get_unaligned_le16(&data[9]));
+	hori_report_abs_inv(hd, ABS_Y,        HORI_INV_Y,        get_unaligned_le16(&data[11]));
+	hori_report_abs_inv(hd, ABS_Z,        HORI_INV_Z,        get_unaligned_le16(&data[13]));
+	hori_report_abs_inv(hd, ABS_RX,       HORI_INV_RX,       get_unaligned_le16(&data[15]));
+	hori_report_abs_inv(hd, ABS_RY,       HORI_INV_RY,       get_unaligned_le16(&data[17]));
+	hori_report_abs_inv(hd, ABS_CLUTCH,   HORI_INV_RZ,       get_unaligned_le16(&data[19]));
+	hori_report_abs_inv(hd, ABS_THROTTLE, HORI_INV_THROTTLE, get_unaligned_le16(&data[21]));
+	hori_report_abs_inv(hd, ABS_BRAKE,    HORI_INV_BRAKE,    get_unaligned_le16(&data[23]));
 	/*
 	 * The hat is the low nibble of byte 1: 0..7 = up, up-right, ...,
 	 * up-left; anything else (null state) = centred. hat_to_axis row 0
 	 * is centred, so direction n is row n + 1.
 	 */
 	hat = hat < 8 ? hat + 1 : 0;
-	input_report_abs(input_dev, ABS_HAT0X, hat_to_axis[hat][0]);
-	input_report_abs(input_dev, ABS_HAT0Y, hat_to_axis[hat][1]);
+	input_report_abs(hd->input, ABS_HAT0X, hat_to_axis[hat][0]);
+	input_report_abs(hd->input, ABS_HAT0Y, hat_to_axis[hat][1]);
 
-	input_report_abs(input_dev, ABS_MISC, get_unaligned_le16(&data[28]));
+	input_report_abs(hd->input, ABS_MISC, get_unaligned_le16(&data[28]));
 }
 
 static int hori_raw_event(struct hid_device *hdev,
@@ -1573,9 +1665,9 @@ static int hori_raw_event(struct hid_device *hdev,
 		return 0;
 
 	if (hd->swap_axis) {
-	    parse_tcs_wine_axis_report(hd->input, data);
+	    parse_tcs_wine_axis_report(hd, data);
 	} else {
-	    parse_tcs_axis_report(hd->input, data);
+	    parse_tcs_axis_report(hd, data);
 	}
 	if (hd->mouse_input && hd->mouse_enabled) {
 	    bool btn_top2 = test_bit(BTN_TOP2, hd->input->key);
