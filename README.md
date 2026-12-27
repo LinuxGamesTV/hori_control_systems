@@ -68,17 +68,19 @@ This kernel driver is in Beta now.
 | Game | Version | Axis Mode | FFB | Buttons |
 |---|---|---|---|---|
 | Scania Truck Driving Simulator | Wine/Proton |  |  |  |
-| American Truck Simulator | Native | off | Yes | full |
-| American Truck Simulator | Wine/Proton | on | Yes | full |
-| Euro Truck Simulator 2 | Native | off | Yes | full |
-| Euro Truck Simulator 2 | Wine/Proton | on | Yes | full |
-| The Bus | Wine/Proton | off | Yes | full |
+| American Truck Simulator | Native | off | Yes | full, Wheel and Shifter |
+| American Truck Simulator | Wine/Proton | on | Yes | full, Wheel and Shifter |
+| Euro Truck Simulator 2 | Native | off | Yes | full, Wheel and Shifter |
+| Euro Truck Simulator 2 | Wine/Proton | on | Yes | full, Wheel and Shifter |
+| The Bus | Wine/Proton | off | Yes | full, Wheel and Shifter |
 | Bus Simulator 16 | Wine/Proton |  |  |  |
 | Bus Simulator 18 | Wine/Proton |  |  |  |
-| Bus Simulator 21 Next Stop | Wine/Proton | auto | Yes | 32 |
+| Bus Simulator 21 Next Stop | Wine/Proton | auto | Yes | 32, Wheel only |
 | Bus Simulator 27 | Wine/Proton |  |  |  |
 | Bus Bound | Wine/Proton |  |  |  |
 | Bus Driver | Wine/Proton |  |  |  |
+| Trucks & Trailers | Wine/Proton | on | ? | Wheel or Shifter only, no Buttons |
+
 
 ## Known Bugs:
 
