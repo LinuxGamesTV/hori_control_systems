@@ -24,7 +24,7 @@ You can use the terminal, too: they appear as files in the wheel's sysfs directo
 | `swap` |auto, on, off | Switch Axis from Linux native to Wine/Proton  config |
 | `keymap` |btn, key, mod | keymap config |
 | `virtual_mouse` | 1 , 0 | on off |
-| `invert_axes` | 0xe0 (x:0 y:0 z:0 rx:0 ry:0 rz:1 throttle:1 brake:1) | Invert Clutch (rz), Brake (brake) and Throttle (throttle) |
+| `invert_axes` | 0xe0 (x:0 y:0 z:0 rx:0 ry:0 rz:0 throttle:0 brake:0) | Invert Clutch (rz), Brake (brake) and Throttle (throttle) |
 
 ```shell
 W=$(ls -d /sys/bus/hid/drivers/hid-hori-control-systems/0003:0F0D:017A.*)
