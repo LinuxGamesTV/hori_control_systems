@@ -24,6 +24,7 @@ You can use the terminal, too: they appear as files in the wheel's sysfs directo
 | `swap` |auto, on, off | Switch Axis from Linux native to Wine/Proton  config |
 | `keymap` |btn, key, mod | keymap config |
 | `virtual_mouse` | 1 , 0 | on off |
+| `invert_axes` | 0xe0 (x:0 y:0 z:0 rx:0 ry:0 rz:1 throttle:1 brake:1) | Invert Clutch (rz), Brake (brake) and Throttle (throttle) |
 
 ```shell
 W=$(ls -d /sys/bus/hid/drivers/hid-hori-control-systems/0003:0F0D:017A.*)
@@ -31,6 +32,8 @@ cat $W/range
 echo 900 | sudo tee $W/range
 ```
 To change in Wine/Proton mode open a terminal and type:  `echo on > /sys/bus/hid/drivers/hid-hori-control-systems/*0F0D:017A*/swap`, to switch in native mode: `echo off > /sys/bus/hid/drivers/hid-hori-control-systems/*0F0D:017A*/swap` and automatic mode: `echo auto > /sys/bus/hid/drivers/hid-hori-control-systems/*0F0D:017A*/swap`.  
+
+To invert Throttle type:  `echo "throttle 1" > /sys/bus/hid/drivers/hid-hori-control-systems/*0F0D:017A*/invert_axes`, for Clutch type:  `echo "clutch 1" > /sys/bus/hid/drivers/hid-hori-control-systems/*0F0D:017A*/invert_axes` and for Brake type:  `echo "brake 1" > /sys/bus/hid/drivers/hid-hori-control-systems/*0F0D:017A*/invert_axes`.  
 
 Install the udev rules (`sudo make udev-rules`) to change them without root, e.g. from Oversteer.
 
