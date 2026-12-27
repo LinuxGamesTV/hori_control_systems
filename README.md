@@ -66,7 +66,7 @@ This kernel driver is in Beta now.
 ## compatible Games
 
 | Game | Version | Axis Mode | FFB | Buttons | ControlLer | Special features |
-|---|---|---|---|---|---|
+|---|---|---|---|---|---|---|
 | Scania Truck Driving Simulator | Wine/Proton | on | Yes | full | Wheel and Shifter | Inverted axes |
 | American Truck Simulator | Native | off | Yes | full | Wheel and Shifter |  |
 | American Truck Simulator | Wine/Proton | on | Yes | full | Wheel and Shifter |  |
