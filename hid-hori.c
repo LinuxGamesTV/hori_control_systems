@@ -2,6 +2,8 @@
 /*
  *  HID driver for some Hori "special" devices
  *
+ *  Full Forcefeedback, Virtual Keycoard and Virtual Mouse
+ *
  *  Copyright (c) 2024/2025 Peter Stein <linuxgamestv@gmail.com>
  */
 
